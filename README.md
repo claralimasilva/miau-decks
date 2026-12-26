@@ -1,6 +1,22 @@
-# Miau Decks 0.3.12
+# Miau Decks 0.3.17
 
 **Desenvolvido por: Clara Cavalcante**
+
+## Importação e serviços de rede (0.3.17)
+
+Você pode colar uma lista de cartas, com quantidades e seções Commander/Sideboard, ou um link HTTPS de deck público do Moxfield no formato `https://moxfield.com/decks/ID` (ID de 22 caracteres, também aceita `www`). O plugin consulta apenas o endpoint fixo da API2 com esse ID público, sem token ou senha. Não abre a URL informada, não consulta páginas genéricas nem extrai nomes de HTML. Para LigaMagic e outros sites, use Exportar/Copiar lista e cole o texto original. Se o Moxfield recusar o acesso ou fornecer resposta incompleta, a lista local permanece e você pode colar a lista manualmente. A API `requestUrl` do Obsidian é usada para manter a compatibilidade de importação; ela não expõe controle de redirecionamentos HTTP do servidor. O plugin não segue URLs provenientes da resposta nem possui fallback para outros sites.
+
+### Uso de rede e privacidade
+
+O plugin não tem conta própria, telemetria ou publicidade. Seus decks, comentários, quantidades e ajustes ficam no `data.json` dentro do cofre; a sincronização do cofre depende da sua configuração do Obsidian. As conexões abaixo são usadas para as funcionalidades descritas, e os provedores podem receber metadados normais de rede, como endereço IP.
+
+- **Scryfall** (`api.scryfall.com` e CDN de imagens): ao abrir/importar decks, o plugin consulta nomes das cartas em lotes para recuperar metadados e carregar artes; os nomes enviados em lotes podem revelar a composição do deck. Consultas de cartas parecidas e melhorias enviam termos de busca, identidade de cor e critérios de função, não notas ou quantidades de coleção. Imagens são carregadas dos endereços de arte fornecidos pelo catálogo. Não exige conta nem chave do plugin. [Scryfall](https://scryfall.com/docs/api).
+- **Moxfield** (`api2.moxfield.com`): somente o ID público do deck de um link aceito, por ação explícita de importar. Não envia o deck local, comentários ou credenciais. Sem conta obrigatória para a importação pública; dados protegidos/indisponíveis não serão buscados por outro meio. [Moxfield](https://moxfield.com/).
+- **MYP Cards** (`mypcards.com`): somente ao clicar Consultar/Atualizar, o nome da carta e, quando configurado, o token opcional de sua conta são enviados para obter cotações. Consulte os limites e as condições do seu acesso no provedor.
+- **ReefAPI/LigaMagic** (`api.reefapi.com`): somente ao clicar Consultar/Atualizar, é enviado o nome da carta e a chave ReefAPI que você configurou. Uma consulta LigaMagic consome quatro créditos ReefAPI; exige conta/chave e saldo. O plugin não inicia consultas pagas automaticamente.
+- **Banco Central do Brasil** (`api.bcb.gov.br`): uma consulta diária à série pública PTAX venda SGS 1, somente se ativar o teto em reais e não houver taxa manual válida. Apenas o endpoint fixo de câmbio é chamado, sem dados do deck ou credenciais.
+- Links para Scryfall, EDHREC, Moxfield, MYP Cards e LigaMagic abrem o site quando você clica. A lista copiada para EDHREC permanece na área de transferência; você decide se a cola no site.
+
 
 ## Inclusão e troca de sugestões (0.3.16)
 
@@ -60,4 +76,4 @@ A loja oficial requer repositório público, documentação e licença além dos
 
 Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT → Add Beta Plugin, informe `claralimasilva/miau-decks` e acompanhe a versão mais recente. O GitHub Actions faz a release após os testes e não sobrescreve versões anteriores.
 
-Licença a definir antes de submissão à loja oficial.
+O código original do plugin usa a licença [GPL-3.0-only](LICENSE), escolhida pela autora Clara Cavalcante. As dependências de desenvolvimento mantêm suas próprias licenças. Magic: The Gathering, nomes de cartas, textos Oracle, artes de cartas e marcas pertencem aos respectivos titulares; não são licenciados pela GPL deste plugin. Miau Decks é um projeto independente, não afiliado a Wizards of the Coast, Obsidian ou aos serviços externos citados.

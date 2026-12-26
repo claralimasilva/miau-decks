@@ -1,4 +1,6 @@
 "use strict";
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright Clara Cavalcante. Applies to the original plugin code only.
 Object.defineProperty(exports, "__esModule", { value: true });
 // @ts-nocheck
 const obsidian_1 = require("obsidian");
@@ -14,7 +16,7 @@ const DEFAULT_SETTINGS = {
     splitRatio: 52,
     openInNewWindow: true,
 };
-const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.16' };
+const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.17' };
 const S = obsidian_1;
 const quoteKey=(provider,c)=>`${provider}|${c.id||[canon(c.name),canon(c.set),String(c.collector_number||'')].join('|')}`;
 function cleanQuote(entry){if(!entry||typeof entry!=='object'||!Number.isFinite(entry.at)||entry.at<0||typeof entry.value!=='string'||entry.value.length>90)return null;return {at:entry.at,value:entry.value,label:typeof entry.label==='string'?entry.label.slice(0,200):'',url:safeUrl(entry.url,['mypcards.com','www.mypcards.com'])||undefined};}
@@ -335,15 +337,14 @@ class ImportModal extends obsidian_1.Modal {
         const root = this.contentEl;
         root.empty();
         root.createEl('h2', { text: 'Importar deck' });
-        root.createEl('p', { text: 'Cole uma lista de deck ou URL pública do Moxfield/LigaMagic.' });
+        root.createEl('p', { text: 'Cole a lista original de cartas ou um link HTTPS de deck público do Moxfield. Para LigaMagic e outros sites, cole a lista.' });
         const ta = root.createEl('textarea', { cls: 'miau-decks-import', attr: { placeholder: '4 Steam Vents\n4 Lightning Bolt\n...\n\nSideboard\n2 Blood Moon' } });
         ta.focus();
         new obsidian_1.Setting(root).addButton(b => b.setButtonText('Importar').setCta().onClick(async () => {
             const text = ta.value.trim();
             if (!text)
                 return;
-            await this.onImport(text);
-            this.close();
+            if(await this.onImport(text))this.close();
         }));
     }
     onClose() { this.contentEl.empty(); }
@@ -426,7 +427,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         deleteBtn.onclick = () => this.deleteDeck();
         const importBtn = toolbar.createEl('button', { text: 'Importar deck' });
         importBtn.onclick = () => {
-            const modal = new ImportModal(this.app, async (text) => { await this.importText(text); });
+            const modal = new ImportModal(this.app, text => this.importText(text));
             modal.open();
         };
         const popout=inPopout(this.leaf,this.app.workspace);
@@ -754,18 +755,27 @@ class MiauDecksView extends obsidian_1.ItemView {
         return 'Land'; return 'Other'; }
     async importText(text) {
         let parsed = [];
-        if (/^https?:\/\//i.test(text)) {
+        if (looksLikeDeckUrl(text)) {
+            if(!moxfieldDeckId(text)){
+                new obsidian_1.Notice('Link não permitido. Cole a lista original de cartas; nenhum site foi consultado.');
+                return false;
+            }
+            const active=this.plugin.getActiveDeck(),rows=active?.cards,snapshot=JSON.stringify(rows);
             parsed = await importDeckUrl(text);
             if (!parsed.length) {
-                new obsidian_1.Notice('Não consegui interpretar a URL. Cole a lista de cartas.');
-                return;
+                new obsidian_1.Notice('Não foi possível importar o deck público do Moxfield. Cole a lista original de cartas.');
+                return false;
+            }
+            if(this.plugin.getActiveDeck()!==active||active?.cards!==rows||JSON.stringify(rows)!==snapshot){
+                new obsidian_1.Notice('O deck mudou durante a consulta. Importe novamente para confirmar a lista.');
+                return false;
             }
         }
         else
             parsed = parseDeckText(text);
         if (!parsed.length) {
             new obsidian_1.Notice('Nenhuma carta reconhecida.');
-            return;
+            return false;
         }
         let deck = this.plugin.getActiveDeck();
         if (!deck) {
@@ -783,6 +793,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.render({preserveScroll:false});
         await this.enrichCurrent();
         new obsidian_1.Notice(`${parsed.reduce((s, c) => s + c.count, 0)} cartas importadas.`);
+        return true;
     }
     async enrichCategories() {
         const unique = [...new Set(this.deck.map(c => c.name))].filter(n=>!this.cache.has(canon(n)));
@@ -830,37 +841,38 @@ function parseDeckText(text) {
     }
     return [...merged.values()];
 }
-async function importDeckUrl(url) {
-    var _a;
-    const m = url.match(/moxfield\.com\/decks\/([^/?#]+)/i);
-    if (m) {
-        try {
-            const r = await (0, obsidian_1.requestUrl)({ url: `https://api2.moxfield.com/v2/decks/all/${m[1]}`, headers: { 'User-Agent': 'MiauDecks/0.2', 'Accept': 'application/json' } });
-            const j = JSON.parse(r.text);
-            const rows = [];
-            const add = (obj, board) => { var _a, _b, _c, _d; if (!obj)
-                return; for (const value of Object.values(obj)) {
-                const card = (_a = value.card) !== null && _a !== void 0 ? _a : value;
-                const name = (_b = card === null || card === void 0 ? void 0 : card.name) !== null && _b !== void 0 ? _b : value.name;
-                const count = Number((_d = (_c = value.quantity) !== null && _c !== void 0 ? _c : value.count) !== null && _d !== void 0 ? _d : 1);
-                if (name)
-                    rows.push({ name, count: Math.max(1, count), board });
-            } };
-            add(j.commanders, 'Commander');
-            add(j.mainboard, 'Main');
-            add(j.sideboard, 'Sideboard');
-            if (rows.length)
-                return mergeDeckRows(rows);
+function looksLikeDeckUrl(text){return /^(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|www\.|moxfield\.com(?:\/|$)|(?:file|data|javascript|mailto):)/i.test(String(text??'').trim());}
+function moxfieldDeckId(text){
+    // Raw allowlist before URL normalization: no alternate ports, credentials,
+    // escaped paths, query/fragment, subdomains or path traversal.
+    const match=/^https:\/\/(?:www\.)?moxfield\.com\/decks\/([A-Za-z0-9_-]{22})\/?$/.exec(String(text??'').trim());
+    return match?match[1]:null;
+}
+async function importDeckUrl(url){
+    const id=moxfieldDeckId(url);if(!id)return [];
+    try{
+        // Never request the caller's URL. Only send the already-validated
+        // public deck ID to the fixed API2 endpoint using Obsidian's API.
+        // requestUrl does not expose redirect policy; no HTML/URL fallback.
+        const r=await S.requestUrl({url:'https://api2.moxfield.com/v2/decks/all/'+id,method:'GET',headers:{'User-Agent':'MiauDecks/0.3.17',Accept:'application/json'},throw:false});
+        if(r.status!==200)return [];
+        const data=r.json??JSON.parse(r.text),rows=[];
+        if(!data||typeof data!=='object'||Array.isArray(data)||!data.mainboard||typeof data.mainboard!=='object'||Array.isArray(data.mainboard))return [];
+        for(const [key,board] of [['commanders','Commander'],['mainboard','Main'],['sideboard','Sideboard']]){
+            const entries=data[key];if(entries==null)continue;
+            if(typeof entries!=='object'||Array.isArray(entries))return [];
+            for(const value of Object.values(entries)){
+                if(!value||typeof value!=='object'||Array.isArray(value))return [];
+                const name=value.card?.name??value.name,rawCount=value.quantity??value.count;
+                const count=typeof rawCount==='number'||(typeof rawCount==='string'&&/^\d+$/.test(rawCount))?Number(rawCount):NaN;
+                if(typeof name!=='string'||!name.trim()||name.length>256||/[\r\n]/.test(name)||!Number.isSafeInteger(count)||count<1)return [];
+                rows.push({name:name.trim(),count,board});
+            }
         }
-        catch (_) { }
-    }
-    try {
-        const r = await (0, obsidian_1.requestUrl)({ url, headers: { 'User-Agent': 'MiauDecks/0.2' } });
-        return parseDeckText((_a = extractDeckText(r.text)) !== null && _a !== void 0 ? _a : '');
-    }
-    catch (_) {
-        return [];
-    }
+        if(!rows.length)return [];
+        const merged=mergeDeckRows(rows);
+        return merged.every(row=>Number.isSafeInteger(row.count)&&row.count>0)?merged:[];
+    }catch(_){return [];}
 }
 function mergeDeckRows(rows) { const map = new Map(); for (const r of rows) {
     const k = `${r.board}|${r.name.toLowerCase()}`;
@@ -870,8 +882,6 @@ function mergeDeckRows(rows) { const map = new Map(); for (const r of rows) {
     else
         map.set(k, { ...r });
 } return [...map.values()]; }
-function extractDeckText(html) { const names = [...html.matchAll(/"name"\s*:\s*"([^"\\]{2,100})"/g)].map(m => m[1]); if (names.length < 3)
-    return null; const unique = [...new Set(names)].filter(n => /[A-Za-zÀ-ÿ]/.test(n)); return unique.map(n => `1 ${n}`).join('\n'); }
 class DeckAnalysisModal extends S.Modal {
     constructor(app,getStats,getCard,saveRoles,getImprovementData){super(app);this.getStats=getStats;this.getCard=getCard;this.saveRoles=saveRoles;this.getImprovementData=getImprovementData;this.improvementSelection=['',''];this.improvementCategory='strategy';this.improvementPage=0;this.improvementResults=null;this.improvementStatus='';this.improvementBusy=false;this.improvementEpoch=0;this.improvementConfirmation=null;this.improvementConfirmBusy=false;this.improvementDetail=null;this.improvementBudget={enabled:false,currency:'USD',max:'',rate:''};this.detailed=false;this.section="overview";this.roleKey=null;this.rolePage=0;this.guidePage=0;this.drag=null;this.saving=false;this.closed=false;}
     onOpen(){this.render();}
@@ -1188,10 +1198,7 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         this.addSettingTab(new MiauDecksSettingTab(this.app, this));
     }
     getActiveDeck() { var _a, _b; return (_b = (_a = this.decks.find(d => d.id === this.activeDeckId)) !== null && _a !== void 0 ? _a : this.decks[0]) !== null && _b !== void 0 ? _b : null; }
-    deckNameFromImport(text) { if (/^https?:\/\//i.test(text)) {
-        const m = text.match(/moxfield\.com\/decks\/([^/?#]+)/i);
-        return m ? m[1] : '';
-    } return ''; }
+    deckNameFromImport(text) { return moxfieldDeckId(text)||''; }
     async activateView(popout=this.settings.openInNewWindow){
         const ws=this.app.workspace,wantPopout=!!popout&&!S.Platform?.isMobile;let leaf=ws.getLeavesOfType(VIEW_TYPE)[0]||null;
         if(leaf){if(wantPopout&&!inPopout(leaf,ws)&&typeof ws.moveLeafToPopout==='function'){try{ws.moveLeafToPopout(leaf,{width:1200,height:800});leaf.view?.render?.();}catch(_){new S.Notice('Não foi possível abrir nova janela.');}}ws.revealLeaf(leaf);return;}
