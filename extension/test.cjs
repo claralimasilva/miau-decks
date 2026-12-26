@@ -14,11 +14,11 @@ function unitEnvironment(fetch, extras = {}) {
   const context = vm.createContext({
     HTMLElement: class {},
     window: { addEventListener() {} },
-    URL, Headers, AbortSignal, fetch, ...extras,
+    URL, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup};\n})();', context);
   return context.api;
 }
 
@@ -99,6 +99,230 @@ test('backup supports current and legacy Obsidian data and projects only support
   const legacy = readBackup(JSON.stringify({ deck: [{ name: 'Carta B', count: 1 }] }));
   assert.equal(legacy.decks[0].cards[0].name, 'Carta B');
   assert.throws(() => readBackup(JSON.stringify({ deck: [{ name: 'Carta C', count: 0 }] })), /inválido/);
+});
+
+// These use the actual shared store, without touching a real browser profile.
+const cloneJson = value => JSON.parse(JSON.stringify(value));
+
+function storageFixture(initial) {
+  let durable = cloneJson(initial);
+  const fixture = {
+    writes: 0,
+    rejectWrite: false,
+    ignoreWrite: false,
+    async get(key) { return { [key]: cloneJson(durable) }; },
+    async set(records) {
+      fixture.writes++;
+      if (fixture.rejectWrite) throw Error('synthetic quota failure');
+      if (!fixture.ignoreWrite) durable = cloneJson(records['miau-decks-data']);
+    },
+    persisted() { return cloneJson(durable); },
+  };
+  return fixture;
+}
+
+const diskFixture = () => ({
+  settings: {},
+  decks: [
+    { id: 'one', name: 'Deck A', cards: [{ name: 'Carta', count: 1 }] },
+    { id: 'two', name: 'Deck B', cards: [] },
+  ],
+  activeDeckId: 'one',
+  priceQuotes: {},
+  exchange: { quote: null, attemptedDay: '' },
+});
+
+test('bounded snapshots reject duplicate normalized row identities and oversized records', () => {
+  const { validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, readBackup } = unitEnvironment();
+  const data = diskFixture();
+  data.decks[0].cards.push({ name: ' carta ', count: 1, board: 'Main' });
+  assert.throws(() => validatePortableSnapshot(data), /ambígua/);
+  assert.throws(() => readBackup(JSON.stringify(data)), /ambígua/);
+  data.decks[0].cards[1].board = 'Sideboard';
+  assert.equal(validatePortableSnapshot(data).decks[0].cards.length, 2);
+  data.decks[0].cards[1].unsupportedSecret = 'synthetic';
+  assert.throws(() => validatePortableSnapshot(data), /inválida/);
+  assert.throws(() => readBackup(JSON.stringify(data)), /inválido/);
+  delete data.decks[0].cards[1].unsupportedSecret;
+  data.decks[0].cards[1].note = 'a'.repeat(4001);
+  assert.throws(() => validatePortableSnapshot(data), /limite/);
+  delete data.decks[0].cards[1].note;
+  data.decks[0].cards[1].count = 100001;
+  assert.throws(() => validatePortableSnapshot(data), /limite/);
+  data.decks[0].cards[1].count = 1;
+  data.priceQuotes = { 'myp|large': { value: 'a'.repeat(SNAPSHOT_BYTE_LIMIT) } };
+  assert.throws(() => validatePortableSnapshot(data), /8 MiB/);
+});
+
+test('rejected write latches the shared store and cannot replay an optimistic deletion', async () => {
+  const original = diskFixture();
+  const backend = storageFixture(original);
+  const { MiauDecksPlugin } = unitEnvironment(undefined, { chrome: { storage: { local: backend } } });
+  const store = new MiauDecksPlugin();
+  let recoveries = 0;
+  store.showStorageFailure = () => { recoveries++; };
+  await store.loadSettings();
+  assert.equal(store.storageLoaded, true);
+  // Mirrors shared deleteDeck's mutation before awaiting persistDecks.
+  store.decks.splice(1, 1);
+  backend.rejectWrite = true;
+  await assert.rejects(store.persistDecks(), /quota failure/);
+  assert.equal(store.storageFailed, true);
+  assert.deepEqual(backend.persisted(), original);
+  backend.rejectWrite = false;
+  store.decks[0].name = 'Later change';
+  await assert.rejects(store.persistDecks(), /bloqueado/);
+  assert.equal(backend.writes, 1);
+  assert.equal(recoveries, 1);
+  assert.deepEqual(backend.persisted(), original);
+  // A fresh store can reload the actual persisted library without replay.
+  const recovered = new MiauDecksPlugin();
+  await recovered.loadSettings();
+  assert.equal(recovered.decks.length, 2);
+});
+
+test('unconfirmed readback also blocks later writes and malformed startup is fail-closed', async () => {
+  const original = diskFixture();
+  const backend = storageFixture(original);
+  const { MiauDecksPlugin } = unitEnvironment(undefined, { chrome: { storage: { local: backend } } });
+  const store = new MiauDecksPlugin();
+  store.showStorageFailure = () => {};
+  await store.loadSettings();
+  store.decks[0].name = 'Not persisted';
+  backend.ignoreWrite = true;
+  await assert.rejects(store.persistDecks(), /confirmar/);
+  assert.equal(store.storageFailed, true);
+  backend.ignoreWrite = false;
+  await assert.rejects(store.persistDecks(), /bloqueado/);
+  assert.equal(backend.writes, 1);
+  assert.deepEqual(backend.persisted(), original);
+
+  const replacementBackend = storageFixture(original);
+  const { MiauDecksPlugin: ReplacingStore } = unitEnvironment(undefined, { chrome: { storage: { local: replacementBackend } } });
+  const replacementStore = new ReplacingStore();
+  replacementStore.showStorageFailure = () => {};
+  await replacementStore.loadSettings();
+  replacementStore.replacing = true;
+  const replacement = cloneJson(original);
+  replacement.decks[0].name = 'Imported';
+  replacementBackend.rejectWrite = true;
+  await assert.rejects(replacementStore.replaceData(replacement), /quota failure/);
+  replacementStore.replacing = false;
+  replacementBackend.rejectWrite = false;
+  await assert.rejects(replacementStore.persistDecks(), /bloqueado/);
+  assert.equal(replacementBackend.writes, 1);
+  assert.deepEqual(replacementBackend.persisted(), original);
+
+  const invalid = diskFixture();
+  invalid.activeDeckId = 'missing';
+  const invalidStorage = storageFixture(invalid);
+  const { MiauDecksPlugin: InvalidStore } = unitEnvironment(undefined, { chrome: { storage: { local: invalidStorage } } });
+  const startup = new InvalidStore();
+  startup.showStorageFailure = () => {};
+  await assert.rejects(startup.loadSettings(), /ativo inválido/);
+  assert.equal(startup.storageLoaded, false);
+  await assert.rejects(startup.persistDecks(), /bloqueado/);
+  assert.equal(invalidStorage.writes, 0);
+  assert.deepEqual(invalidStorage.persisted(), invalid);
+});
+
+test('import rejects oversized, ambiguous and non-UTF-8 data before confirmation and blocks after failed replacement', async () => {
+  const original = diskFixture();
+  const backend = storageFixture(original);
+  const notices = [];
+  let reads = 0;
+  let confirmations = 0;
+  let reloads = 0;
+  let recoveries = 0;
+  let reloadFails = false;
+  const status = {
+    replaceChildren() {},
+    createDiv(options) { notices.push(options.text); return { remove() {} }; },
+  };
+  const { importBackup, MiauDecksPlugin, SNAPSHOT_BYTE_LIMIT } = unitEnvironment(undefined, {
+    chrome: { storage: { local: backend } },
+    window: { addEventListener() {}, confirm() { confirmations++; return true; } },
+    document: { querySelectorAll: () => [], querySelector: () => status },
+    location: { reload() { reloads++; if (reloadFails) throw Error('synthetic navigation failure'); } },
+    setTimeout() {},
+  });
+  const store = new MiauDecksPlugin();
+  store.showStorageFailure = () => { recoveries++; };
+  const file = bytes => ({
+    size: bytes.length,
+    async arrayBuffer() {
+      reads++;
+      return Uint8Array.from(bytes).buffer;
+    },
+  });
+  const replacement = diskFixture();
+  replacement.decks[0].name = 'Importação válida';
+  const goodFile = file(Buffer.from(JSON.stringify(replacement)));
+  // The private editor has not been hydrated; no import may read or write.
+  await importBackup(goodFile, store);
+  await assert.rejects(store.replaceData(replacement), /ainda não foram carregados/);
+  assert.equal(reads, 0);
+  assert.equal(backend.writes, 0);
+  await store.loadSettings();
+
+  const oversized = {
+    size: SNAPSHOT_BYTE_LIMIT + 1,
+    async arrayBuffer() { reads++; throw Error('must not read oversized file'); },
+  };
+  await importBackup(oversized, store);
+  assert.equal(reads, 0);
+  const duplicate = diskFixture();
+  duplicate.decks[0].cards.push({ name: ' carta ', board: 'Main', count: 2 });
+  await importBackup(file(Buffer.from(JSON.stringify(duplicate))), store);
+  await importBackup(file(Buffer.from([0xc3, 0x28])), store);
+  assert.equal(reads, 2);
+  assert.equal(confirmations, 0);
+  assert.equal(backend.writes, 0);
+  assert.deepEqual(backend.persisted(), original);
+  assert.equal(notices.length, 3);
+
+  backend.rejectWrite = true;
+  await importBackup(goodFile, store);
+  assert.equal(confirmations, 1);
+  assert.equal(backend.writes, 1);
+  assert.equal(reloads, 0);
+  assert.equal(recoveries, 1);
+  assert.equal(store.replacing, false);
+  assert.equal(store.storageFailed, true);
+  assert.deepEqual(backend.persisted(), original);
+  // The generic "preserved" notice applies only to pre-write rejection.
+  assert.equal(notices.length, 3);
+  backend.rejectWrite = false;
+  await importBackup(goodFile, store);
+  assert.equal(reads, 3);
+  assert.equal(confirmations, 1);
+  assert.equal(backend.writes, 1);
+
+  const fresh = new MiauDecksPlugin();
+  await fresh.loadSettings();
+  await importBackup(goodFile, fresh);
+  assert.equal(confirmations, 2);
+  assert.equal(backend.writes, 2);
+  assert.equal(reloads, 1);
+  assert.equal(backend.persisted().decks[0].name, 'Importação válida');
+  assert.equal(fresh.replacing, true);
+  await importBackup(goodFile, fresh);
+  assert.equal(backend.writes, 2);
+
+  // A confirmed replacement must not be overwritten if navigation then fails.
+  const stale = new MiauDecksPlugin();
+  await stale.loadSettings();
+  stale.showStorageFailure = () => { recoveries++; };
+  reloadFails = true;
+  const newer = diskFixture();
+  newer.decks[0].name = 'Importação após reinício';
+  await importBackup(file(Buffer.from(JSON.stringify(newer))), stale);
+  assert.equal(backend.persisted().decks[0].name, 'Importação após reinício');
+  assert.equal(stale.replacing, true);
+  assert.equal(stale.storageFailed, true);
+  assert.equal(recoveries, 2);
+  await assert.rejects(stale.persistDecks(), /Importação em andamento/);
+  assert.equal(backend.writes, 3);
 });
 
 test('transport limits destinations, credentials and redirects before connecting', async () => {

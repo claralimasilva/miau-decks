@@ -72,14 +72,18 @@ function validRow(row) {
 }
 
 function readBackup(text) {
+  if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > SNAPSHOT_BYTE_LIMIT) {
+    throw Error('Backup acima de 8 MiB');
+  }
   const data = JSON.parse(text);
   if (!isRecord(data)) throw Error('Formato de backup inválido');
   const decks = data.decks ?? (Array.isArray(data.deck) ? [{ id: makeId(), name: 'Meu deck', cards: data.deck }] : null);
   if (!Array.isArray(decks)) throw Error('Lista de decks ausente');
   const ids = new Set();
   for (const deck of decks) {
-    if (!isRecord(deck) || !hasText(deck.id) || ids.has(deck.id)
-        || !hasText(deck.name) || !Array.isArray(deck.cards) || !deck.cards.every(validRow)) {
+    if (!hasOnlyFields(deck, DECK_FIELDS) || !hasText(deck.id) || ids.has(deck.id)
+        || !hasText(deck.name) || !Array.isArray(deck.cards)
+        || !deck.cards.every(row => hasOnlyFields(row, ROW_FIELDS) && validRow(row))) {
       throw Error('Deck inválido');
     }
     ids.add(deck.id);
@@ -100,22 +104,23 @@ function readBackup(text) {
   const settings = Object.fromEntries(PORTABLE_SETTINGS
     .filter(key => Number.isFinite(data.settings?.[key]))
     .map(key => [key, data.settings[key]]));
-  return portableData({
+  return validatePortableSnapshot(portableData({
     settings, decks: normalized, activeDeckId: ids.has(data.activeDeckId) ? data.activeDeckId : normalized[0]?.id ?? null,
     priceQuotes,
     exchange: { quote: cleanPtax(data.exchange?.quote), attemptedDay: typeof attemptedDay === 'string' ? attemptedDay : '' },
-  });
+  }));
 }
 
 async function exportBackup(store) {
   await store.saveQueue;
+  // Keep backups within the same byte budget as persisted compact JSON.
   const file = new Blob([JSON.stringify(portableData({
     settings: store.settings,
     decks: store.decks,
     activeDeckId: store.activeDeckId,
     priceQuotes: store.priceQuotes,
     exchange: { quote: store.exchangeQuote, attemptedDay: store.exchangeAttemptDay },
-  }), null, 2)], { type: 'application/json' });
+  }))], { type: 'application/json' });
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
@@ -125,17 +130,26 @@ async function exportBackup(store) {
 }
 
 async function importBackup(file, store) {
+  let ownsReplacement = false;
+  let replacementCommitted = false;
   try {
-    const data = readBackup(await file.text());
+    if (!store.storageLoaded || store.storageFailed || store.replacing) return;
+    if (file.size > SNAPSHOT_BYTE_LIMIT) throw Error('Backup acima de 8 MiB');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    const data = readBackup(text);
+    if (!store.storageLoaded || store.storageFailed || store.replacing) return;
     if (!window.confirm('Substituir todos os decks, ajustes e cotações locais pelo conteúdo do backup?')) return;
     store.replacing = true;
+    ownsReplacement = true;
     await store.saveQueue;
-    await chrome.storage.local.set({ [DATA_KEY]: data });
+    await store.replaceData(data);
+    replacementCommitted = true;
     location.reload();
   } catch (error) {
-    store.replacing = false;
+    if (ownsReplacement && !replacementCommitted) store.replacing = false;
+    if (replacementCommitted) store.failStorage();
     console.error('Miau Decks', error);
-    new Notice('Não foi possível importar o backup. Os dados locais foram preservados.');
+    if (!store.storageFailed) new Notice('Não foi possível importar o backup. Os dados locais foram preservados.');
   }
 }
 
