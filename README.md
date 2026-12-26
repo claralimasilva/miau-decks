@@ -1,4 +1,4 @@
-# Miau Decks 0.3.9
+# Miau Decks 0.3.10
 
 **Desenvolvido por: Clara Cavalcante**
 
@@ -20,7 +20,7 @@ Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os coment
 - Cartas parecidas vêm do Scryfall, por tipo, identidade de cor e habilidades, não de uma análise estratégica completa. Ao selecionar uma sugestão, a carta do deck permanece visível para comparação; a lista de sugestões não é substituída. Arraste a divisória para dar mais espaço à ficha; duplo clique restaura o tamanho padrão. Clique na imagem para ver a carta ampliada. O plugin faz busca limitada e distingue falha temporária de ausência de sugestões.
 - Em cada carta do deck, marque **Tenho a carta**, ajuste a quantidade para múltiplas cópias e escreva um comentário. O filtro **Faltam** mostra cartas ainda não completas. Os comentários/quantidades ficam no deck; nenhum pedido de compra é realizado.
 
-- Abra Análise do deck para ver barras de cores e curva de mana total ou detalhada por cor, sem gráficos de pizza e sem novas chamadas de preço. O painel exclui sideboard e identifica dados ausentes. A média é decimal com duas casas. Na aba Funções, as classificações locais (ramp, compra, counterspell, remoção etc.) são sugestões por texto; uma carta pode possuir mais de uma função. Abra uma categoria para ver quais cartas contabilizou e use Funções na ficha para corrigir ou voltar ao automático.
+- Abra Análise do deck para ver barras de cores e curva de mana total ou detalhada por cor, sem gráficos de pizza e sem novas chamadas de preço. O painel exclui sideboard e identifica dados ausentes. A média é decimal com duas casas. Na aba Funções, as classificações locais (ramp, compra, counterspell, remoção etc.) são sugestões por texto; uma carta pode possuir mais de uma função. A análise usa uma janela larga com painéis lado a lado no computador. Selecione uma categoria para ver quais cartas contabilizou em uma lista paginada e use Funções na ficha para corrigir ou voltar ao automático.
 - Nova janela por padrão no desktop; botão Integrar ao Obsidian volta para a janela principal. A preferência pode ser alterada nos ajustes.
 
 ## Validação

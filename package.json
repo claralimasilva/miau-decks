@@ -1,6 +1,6 @@
 {
   "name": "miau-decks",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "private": true,
   "scripts": {
     "test": "node tests/logic.cjs"
