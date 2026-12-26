@@ -1,4 +1,4 @@
-# Miau Decks 0.3.17
+# Miau Decks 0.3.18
 
 **Desenvolvido por: Clara Cavalcante**
 
@@ -45,7 +45,11 @@ Em Melhorias, salve a seleção diretamente ou altere os comandantes existentes.
 
 Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os comentários e as quantidades que você tem ficam no `data.json` do plugin, no seu cofre.
 
-## Atualizar a versão instalada
+## Instalação / Installation
+
+Durante o beta, instale pela extensão BRAT (veja Distribuição) ou copie os três arquivos da release oficial para a pasta `.obsidian/plugins/miau-decks/`, depois ative Miau Decks nos plugins da comunidade.
+
+### Atualizar a versão instalada
 
 1. Desative Miau Decks em Configurações → Plugins da comunidade.
 2. Extraia o ZIP. Copie `main.js`, `manifest.json` e `styles.css` para a pasta `.obsidian/plugins/miau-decks/` do mesmo cofre. No Linux, `Ctrl+H` no gerenciador de arquivos mostra `.obsidian`.
@@ -54,7 +58,11 @@ Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os coment
 
 As cartas parecidas e de melhoria exibem funções sugeridas pelo texto Oracle, também na ficha de comparação; nenhuma chamada adicional é necessária.
 
-## Configurações → Miau Decks
+## Uso / Usage
+
+Abra Miau Decks pelo comando **Abrir Miau Decks**. Clique em **Importar deck** para colar uma lista de cartas ou um link público do Moxfield. Selecione uma carta na lista para ver detalhes e funções. Abra **Análise do deck → Melhorias** para consultar sugestões e, após confirmação, incluir ou trocar cartas.
+
+### Configurações → Miau Decks
 
 - Token MYP Cards (opcional): no Obsidian 1.11.4 ou mais novo, use o seletor de segredos para criar ou escolher um segredo com o token. Em versões anteriores, o campo de senha guarda somente durante a sessão. [Acesso à API](https://mypcards.com/acesso-api).
 - Chave ReefAPI: configure da mesma forma. Não coloque o valor no `data.json`, em links, no GitHub ou em conversas. [Documentação ReefAPI](https://reefapi.com/docs/ligamagic).
