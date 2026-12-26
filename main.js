@@ -11,9 +11,10 @@ const DEFAULT_SETTINGS = {
     reefSecret: '',
     maxSimilar: 6,
 };
-const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.4' };
+const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.5' };
 const S = obsidian_1;
-const TTL = 30 * 60 * 1000;
+const quoteKey=(provider,c)=>`${provider}|${c.id||[canon(c.name),canon(c.set),String(c.collector_number||'')].join('|')}`;
+function cleanQuote(entry){if(!entry||typeof entry!=='object'||!Number.isFinite(entry.at)||entry.at<0||typeof entry.value!=='string'||entry.value.length>90)return null;return {at:entry.at,value:entry.value,label:typeof entry.label==='string'?entry.label.slice(0,200):'',url:safeUrl(entry.url,['mypcards.com','www.mypcards.com'])||undefined};}
 const canon = v => typeof v === 'string' ? v.normalize('NFC').trim().toLowerCase() : '';
 const rowKey = r => `${r.board || 'Main'}|${canon(r.name)}`;
 const owned = r => Math.max(0, Math.min(r.count, Number.isSafeInteger(r.owned) ? r.owned : 0));
@@ -116,7 +117,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.selected = null;
         this.selectedName = '';
         this.cache = new Map();
-        this.priceCache = new Map();
+        
         this.activeCategory = 'Todos';
         this.collectionFilter = 'Todos';
         this.selectedRow = null; this.comparison=null; this.selectionEpoch=0; this.similarCache=new Map(); this.pendingCards=new Map();this.pendingPrices=new Map();
@@ -344,18 +345,17 @@ class MiauDecksView extends obsidian_1.ItemView {
     }
     renderPrice(root,c,provider,title){
         const box=root.createDiv({cls:'miau-decks-price'});box.createDiv({cls:'miau-decks-price-label',text:title});
-        const val=box.createDiv({cls:'miau-decks-price-value',text:'—'}), sub=box.createDiv({cls:'miau-decks-price-caption'});
-        const key=`${provider}|${c.id||canon(c.name)}|${this.plugin.secretEpoch||0}`;
-        const set=p=>{val.setText(p.value);sub.setText(p.label||'');if(p.url){const a=sub.createEl('a',{text:' · Ver edição',href:p.url,attr:{target:'_blank',rel:'noopener noreferrer'}});}};
-        const cached=this.priceCache.get(key);if(cached&&Date.now()-cached.at<TTL)set(cached.data);
+        const val=box.createDiv({cls:'miau-decks-price-value',text:'—'}), sub=box.createDiv({cls:'miau-decks-price-caption'}), date=box.createDiv({cls:'miau-decks-price-caption'}), notice=box.createDiv({cls:'miau-decks-price-caption'});
+        const key=quoteKey(provider,c);
         const btn=box.createEl('button',{text:'Consultar',attr:{title:provider==='liga'?'A consulta usa 4 créditos ReefAPI':'Consulta gratuita da API MYP Cards'}});
+        const set=p=>{val.setText(p.value);sub.setText(p.label||'');if(p.url)sub.createEl('a',{text:' · Ver edição',href:p.url,attr:{target:'_blank',rel:'noopener noreferrer'}});date.setText('Consultado: '+new Date(p.at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}));btn.setText('Atualizar');};
+        const last=this.plugin.priceQuotes[key];if(last)set(last);
         if(provider==='liga')box.createDiv({cls:'miau-decks-price-caption',text:'4 créditos ReefAPI por consulta'});
-        btn.onclick=async()=>{if(provider==='liga'&&!this.plugin.getSecret('reef')){val.setText('Configure a chave');return;}btn.disabled=true;val.setText('Consultando…');try{const p=await this.fetchPrice(provider,c,key);set(p);}catch(e){val.setText(e.status===429?'Limite atingido':'Consulta indisponível');sub.setText('Tente mais tarde.');}finally{btn.disabled=false;}};
+        btn.onclick=async()=>{if(provider==='liga'&&!this.plugin.getSecret('reef')){notice.setText('Configure a chave ReefAPI.');return;}btn.disabled=true;notice.setText('Consultando…');try{const p=await this.fetchPrice(provider,c,key);set(p);notice.setText('');}catch(e){const old=this.plugin.priceQuotes[key];if(old){set(old);notice.setText((e.status===429?'Limite atingido.':'Consulta indisponível.')+' Último preço mantido.');}else{val.setText('—');notice.setText(e.status===429?'Limite atingido. Tente mais tarde.':'Consulta indisponível. Tente mais tarde.');}}finally{btn.disabled=false;}};
     }
     async fetchPrice(provider,c,key){
-        const cached=this.priceCache.get(key);if(cached&&Date.now()-cached.at<TTL)return cached.data;
-        if(this.pendingPrices.has(key))return this.pendingPrices.get(key);
-        const job=this.fetchPriceUncached(provider,c,key).finally(()=>this.pendingPrices.delete(key));this.pendingPrices.set(key,job);return job;
+        if(this.plugin.pendingPrices.has(key))return this.plugin.pendingPrices.get(key);
+        const job=this.fetchPriceUncached(provider,c,key).finally(()=>this.plugin.pendingPrices.delete(key));this.plugin.pendingPrices.set(key,job);return job;
     }
     async fetchPriceUncached(provider,c,key){
         const secret=this.plugin.getSecret(provider==='liga'?'reef':'myp');let data;
@@ -366,7 +366,9 @@ class MiauDecksView extends obsidian_1.ItemView {
             if(!secret)throw Error('chave ausente');
             data=quoteLiga(await jsonRequest({url:'https://api.reefapi.com/ligamagic/v1/card',method:'POST',headers:{'x-api-key':secret,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({game:'magic',card:c.name,offers_limit:0})}),c);
         }
-        this.priceCache.set(key,{at:Date.now(),data});return data;
+        const entry=cleanQuote({...data,at:Date.now()});if(!entry)throw Error('cotação inválida');const previous=this.plugin.priceQuotes[key];this.plugin.priceQuotes[key]=entry;
+        try{await this.plugin.persistDecks();}catch(e){if(previous)this.plugin.priceQuotes[key]=previous;else delete this.plugin.priceQuotes[key];throw e;}
+        return entry;
     }
     async renderSimilar(root,c){
         const wrap=root.createDiv({cls:'miau-decks-similar'});wrap.createEl('h3',{text:'Parecidas com '+c.name});
@@ -538,7 +540,7 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
     constructor() {
         super(...arguments);
         this.settings = {...DEFAULT_SETTINGS};
-        this.sessionSecrets={};this.secretEpoch=0;this.scryQueue=Promise.resolve();this.scryLast=0;this.scryBlockedUntil=0;
+        this.sessionSecrets={};this.secretEpoch=0;this.priceQuotes=Object.create(null);this.pendingPrices=new Map();this.saveQueue=Promise.resolve();this.scryQueue=Promise.resolve();this.scryLast=0;this.scryBlockedUntil=0;
         this.decks = [];
         this.activeDeckId = null;
     }
@@ -573,7 +575,8 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
     async loadSettings() {
         var _a, _b, _c, _d, _e;
         const raw = (_a = await this.loadData()) !== null && _a !== void 0 ? _a : {};
-        this.settings={...DEFAULT_SETTINGS};const settings=raw.settings||{};for(const key of ['mypSecret','reefSecret','maxSimilar'])if(Object.prototype.hasOwnProperty.call(settings,key))this.settings[key]=settings[key];this.settings.maxSimilar=Math.max(3,Math.min(12,Math.trunc(Number(this.settings.maxSimilar)||6)));for(const key of ['mypSearchUrl','ligaSearchUrl'])if(typeof settings[key]==='string')this.settings[key]=settings[key];
+        this.settings={...DEFAULT_SETTINGS};const settings=raw.settings||{};for(const key of ['mypSecret','reefSecret','maxSimilar'])if(Object.prototype.hasOwnProperty.call(settings,key))this.settings[key]=settings[key];this.settings.maxSimilar=Math.max(3,Math.min(12,Math.trunc(Number(this.settings.maxSimilar)||6)));
+        this.priceQuotes=Object.create(null);if(raw.priceQuotes&&typeof raw.priceQuotes==='object')for(const [k,v] of Object.entries(raw.priceQuotes)){if(!/^(myp|liga)\|/.test(k)||k.length>350)continue;const entry=cleanQuote(v);if(entry)this.priceQuotes[k]=entry;}for(const key of ['mypSearchUrl','ligaSearchUrl'])if(typeof settings[key]==='string')this.settings[key]=settings[key];
         this.decks = (_c = raw.decks) !== null && _c !== void 0 ? _c : [];
         if (!this.decks.length && ((_d = raw.deck) === null || _d === void 0 ? void 0 : _d.length)) {
             this.decks = [{ id: makeId(), name: 'Meu deck', cards: raw.deck }];
@@ -584,7 +587,7 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         if (!this.decks.some(d => d.id === this.activeDeckId))
             this.activeDeckId = this.decks[0].id;
     }
-    async persistDecks(activeId = this.activeDeckId) { this.activeDeckId = activeId !== null && activeId !== void 0 ? activeId : this.activeDeckId; await this.saveData({ settings: this.settings, decks: this.decks, activeDeckId: this.activeDeckId }); }
+    async persistDecks(activeId = this.activeDeckId) { this.activeDeckId=activeId??this.activeDeckId;const job=this.saveQueue.then(()=>this.saveData({settings:this.settings,decks:this.decks,activeDeckId:this.activeDeckId,priceQuotes:this.priceQuotes}));this.saveQueue=job.catch(()=>{});await job; }
     async setActiveDeck(id) { if (this.decks.some(d => d.id === id)) {
         this.activeDeckId = id;
         await this.persistDecks(id);
