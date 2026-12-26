@@ -1,0 +1,47 @@
+name: Validate and release Obsidian plugin
+on:
+  push:
+    branches: [main]
+    paths: [manifest.json, main.js, styles.css, tests/**, package*.json, .github/workflows/release.yml]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node --check main.js && npm test
+      - run: node -e 'const m=require("./manifest.json");if(m.id!=="miau-decks"||!/^\d+\.\d+\.\d+$/.test(m.version)||require("./package.json").version!==m.version)process.exit(1)'
+  release:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish immutable release from validated commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./manifest.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version $version already exists; no overwrite."
+            exit 0
+          fi
+          gh release create "$version" main.js manifest.json styles.css --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Miau Decks $version" --notes "Versão $version do Miau Decks para Obsidian. Instalação e atualização pelo BRAT."

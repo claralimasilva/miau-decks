@@ -1,0 +1,1 @@
+{"name":"miau-decks","version":"0.3.3","private":true,"scripts":{"test":"node tests/logic.cjs"},"devDependencies":{"linkedom":"0.18.12"}}

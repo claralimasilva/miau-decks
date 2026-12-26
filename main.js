@@ -1,0 +1,575 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+// @ts-nocheck
+const obsidian_1 = require("obsidian");
+const VIEW_TYPE = 'miau-decks-view';
+const API = 'https://api.scryfall.com';
+const DEFAULT_SETTINGS = {
+    ligaSearchUrl: 'https://www.ligamagic.com.br/?view=cards/search&search={name}',
+    mypSearchUrl: 'https://mypcards.com/magic',
+    mypSecret: '',
+    reefSecret: '',
+    maxSimilar: 6,
+};
+const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.3' };
+const S = obsidian_1;
+const TTL = 30 * 60 * 1000;
+const canon = v => typeof v === 'string' ? v.normalize('NFC').trim().toLowerCase() : '';
+const rowKey = r => `${r.board || 'Main'}|${canon(r.name)}`;
+const owned = r => Math.max(0, Math.min(r.count, Number.isSafeInteger(r.owned) ? r.owned : 0));
+const cardType = c => ['creature','planeswalker','battle','artifact','enchantment','instant','sorcery','land'].find(t => new RegExp(`\\b${t}\\b`, 'i').test((c.type_line || '').split('—')[0])) || '';
+const artUrl = (c, size) => c?.image_uris?.[size] || c?.image_uris?.normal || c?.card_faces?.[0]?.image_uris?.[size] || c?.card_faces?.[0]?.image_uris?.normal || '';
+const safeUrl = (v, domains) => { try {const u = new URL(v);return u.protocol === 'https:' && domains.includes(u.hostname) && !u.username && !u.password ? u.href : ''; } catch (_) {return '';}};
+const valueBRL = v => (typeof v === 'number' || (typeof v === 'string' && /^\d+(?:\.\d{1,2})?$/.test(v))) && Number.isFinite(Number(v)) && Number(v)>0 ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v)) : null;
+function quoteMyp(data,c) {
+    const matches = (Array.isArray(data?.cards) ? data.cards : []).filter(p => p.id_marca === 1 && [p.name_en,p.name_pt].some(n=>canon(n)===canon(c.name)));
+    const exact = matches.filter(p => Number.isSafeInteger(c.tcgplayer_id) && p.tcg_productId === c.tcgplayer_id && canon(p.edition_code) === canon(c.set));
+    const qualifying = exact.length === 1 ? exact : matches;
+    const priced = qualifying.filter(p => valueBRL(p.min_price)).sort((a,b)=>Number(a.min_price)-Number(b.min_price));
+    if (!priced.length) return {value:'Sem oferta',label:'MYP Cards'};
+    const p=priced[0];
+    return {value:valueBRL(p.min_price),label:exact.length===1 ? 'Mínimo da edição · '+(p.min_price_condition||'') : 'Menor entre edições · '+(p.edition_code||'')+' '+(p.min_price_condition||''),url:safeUrl(p.link,['mypcards.com','www.mypcards.com'])};
+}
+function quoteLiga(data,c) {
+    if(data?.ok !== true || !Array.isArray(data.data?.editions)) throw Error('resposta inválida');
+    const card=data.data.card;
+    if(![card?.name,card?.name_en].some(n=>canon(n)===canon(c.name))) return {value:'Sem correspondência',label:'LigaMagic'};
+    const candidates=data.data.editions.filter(p=>canon(p.edition_code)===canon(c.set)&&canon(String(p.number))===canon(String(c.collector_number)));
+    const rows=candidates.length===1 && Array.isArray(candidates[0].price_guide) ? candidates[0].price_guide.filter(r=>canon(r.finish)==='normal'):[];
+    if (rows.length!==1 || !valueBRL(rows[0].min_brl)) return {value:'Sem cotação',label:'Edição não confirmada ou sem preço'};
+    return {value:valueBRL(rows[0].min_brl),label:'Mínimo · normal · '+String(c.set).toUpperCase()};
+}
+function similarQuery(c, commanderColors, narrow=true) {
+    const t=cardType(c);
+    const identity=(commanderColors || c.color_identity || []).filter(x=>['W','U','B','R','G'].includes(x)).join('') || 'C';
+    const terms=[`id<=${identity}`,t?`t:${t}`:'',commanderColors?'legal:commander':'','game:paper','-is:funny'];
+    const keywords=(c.keywords||[]).filter(k=>typeof k==='string' && /^[a-zA-Z -]+$/.test(k)).slice(0,2);
+    if(narrow && keywords.length) terms.push('('+keywords.map(k=>`keyword:"${k}"`).join(' OR ')+')');
+    return terms.filter(Boolean).join(' ');
+}
+function rankSimilar(cards,c,limit) {
+    const kws=new Set((c.keywords||[]).map(canon));
+    const words=new Set(canon(c.oracle_text).match(/\b[a-z]{4,}\b/g)||[]);
+    const score=p=> (p.keywords||[]).filter(k=>kws.has(canon(k))).length*12 + (canon(p.oracle_text).match(/\b[a-z]{4,}\b/g)||[]).filter(w=>words.has(w)).length + (Number.isFinite(c.cmc)&&Number.isFinite(p.cmc)?Math.max(0,5-Math.abs(c.cmc-p.cmc)):0);
+    const seen=new Set();return cards.filter(p=>p?.name && artUrl(p,'normal') && canon(p.name)!==canon(c.name) && (!c.oracle_id||p.oracle_id!==c.oracle_id)).sort((a,b)=>score(b)-score(a)).filter(p=>{const k=p.oracle_id||canon(p.name);if(seen.has(k))return false;seen.add(k);return true;}).slice(0,limit);
+}
+async function jsonRequest(args){ const r=await S.requestUrl({...args,throw:false});if(r.status && (r.status<200||r.status>=300)){const e=Error('HTTP '+r.status);e.status=r.status;throw e;}return r.json ?? JSON.parse(r.text); }
+function requestScry(args) {return jsonRequest({...args,headers:{...SCRY_HEADERS,...args.headers}});}
+function makeId() { return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; }
+class ImportModal extends obsidian_1.Modal {
+    constructor(app, onImport) { super(app); this.onImport = onImport; }
+    onOpen() {
+        const root = this.contentEl;
+        root.empty();
+        root.createEl('h2', { text: 'Importar deck' });
+        root.createEl('p', { text: 'Cole uma lista de deck ou URL pública do Moxfield/LigaMagic.' });
+        const ta = root.createEl('textarea', { cls: 'miau-decks-import', attr: { placeholder: '4 Steam Vents\n4 Lightning Bolt\n...\n\nSideboard\n2 Blood Moon' } });
+        ta.focus();
+        new obsidian_1.Setting(root).addButton(b => b.setButtonText('Importar').setCta().onClick(async () => {
+            const text = ta.value.trim();
+            if (!text)
+                return;
+            await this.onImport(text);
+            this.close();
+        }));
+    }
+    onClose() { this.contentEl.empty(); }
+}
+class TextPromptModal extends obsidian_1.Modal {
+    constructor(app, titleText, initial, onDone) {
+        super(app);
+        this.titleText = titleText;
+        this.initial = initial;
+        this.onDone = onDone;
+    }
+    onOpen() {
+        const root = this.contentEl;
+        root.empty();
+        root.createEl('h2', { text: this.titleText });
+        const input = root.createEl('input', { type: 'text' });
+        input.value = this.initial;
+        input.focus();
+        input.select();
+        new obsidian_1.Setting(root)
+            .addButton(b => b.setButtonText('Cancelar').onClick(() => this.close()))
+            .addButton(b => b.setButtonText('Salvar').setCta().onClick(async () => {
+            const value = input.value.trim();
+            if (!value)
+                return;
+            await this.onDone(value);
+            this.close();
+        }));
+        input.addEventListener('keydown', async (e) => { if (e.key === 'Enter') {
+            const value = input.value.trim();
+            if (!value)
+                return;
+            await this.onDone(value);
+            this.close();
+        } });
+    }
+    onClose() { this.contentEl.empty(); }
+}
+class MiauDecksView extends obsidian_1.ItemView {
+    constructor(leaf, plugin) {
+        super(leaf);
+        this.deck = [];
+        this.selected = null;
+        this.selectedName = '';
+        this.cache = new Map();
+        this.priceCache = new Map();
+        this.activeCategory = 'Todos';
+        this.collectionFilter = 'Todos';
+        this.selectedRow = null; this.selectionEpoch=0; this.similarCache=new Map(); this.pendingCards=new Map();this.pendingPrices=new Map();
+        this.plugin = plugin;
+    }
+    getViewType() { return VIEW_TYPE; }
+    getDisplayText() { return 'Miau Decks'; }
+    async onOpen() { this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
+    async onClose() { this.selectionEpoch++; this.contentEl.empty(); }
+    render({preserveScroll=true}={}) {
+        const previous = preserveScroll ? this.contentEl.querySelector('.miau-decks-list')?.scrollTop || 0 : 0;
+        const detailScroll=preserveScroll ? this.contentEl.querySelector('.miau-decks-detail')?.scrollTop || 0 : 0;
+        const root = this.contentEl;
+        root.empty();
+        root.addClass('miau-decks-view');
+        const app = root.createDiv({ cls: 'miau-decks-app' });
+        const toolbar = app.createDiv({ cls: 'miau-decks-toolbar' });
+        toolbar.createSpan({ cls: 'miau-decks-title', text: 'Miau Decks' });
+        const selector = toolbar.createEl('select', { cls: 'miau-decks-deck-selector' });
+        const active = this.plugin.getActiveDeck();
+        for (const deck of this.plugin.decks) {
+            const opt = selector.createEl('option', { text: deck.name, value: deck.id });
+            if (deck.id === (active === null || active === void 0 ? void 0 : active.id))
+                opt.selected = true;
+        }
+        selector.onchange = async () => { await this.switchDeck(selector.value); };
+        const newBtn = toolbar.createEl('button', { text: 'Novo deck' });
+        newBtn.onclick = () => this.createDeck();
+        const renameBtn = toolbar.createEl('button', { text: 'Renomear' });
+        renameBtn.disabled = !active;
+        renameBtn.onclick = () => this.renameDeck();
+        const deleteBtn = toolbar.createEl('button', { text: 'Excluir' });
+        deleteBtn.disabled = !active || this.plugin.decks.length <= 1;
+        deleteBtn.onclick = () => this.deleteDeck();
+        const importBtn = toolbar.createEl('button', { text: 'Importar deck' });
+        importBtn.onclick = () => {
+            const modal = new ImportModal(this.app, async (text) => { await this.importText(text); });
+            modal.open();
+        };
+        const popoutBtn = toolbar.createEl('button', { text: 'Abrir em janela' });
+        popoutBtn.title = 'Abrir o Miau Decks em uma janela separada do Obsidian';
+        popoutBtn.onclick = () => this.openPopout();
+        const total=this.deck.reduce((n,r)=>n+r.count,0), have=this.deck.reduce((n,r)=>n+owned(r),0);
+        toolbar.createSpan({cls:'miau-decks-collection-total',text:`${have}/${total} na coleção · ${total-have} faltam`});
+        const filter=toolbar.createEl('select',{cls:'miau-decks-filter',attr:{'aria-label':'Filtrar pela coleção'}});
+        for(const label of ['Todos','Tenho','Faltam']) {const o=filter.createEl('option',{text:label,value:label});o.selected=this.collectionFilter===label;}
+        filter.onchange=()=>{this.collectionFilter=filter.value;this.render({preserveScroll:false});};
+        const main = app.createDiv({ cls: 'miau-decks-main' });
+        const list = main.createDiv({ cls: 'miau-decks-list' });
+        const detail = main.createDiv({ cls: 'miau-decks-detail' });
+        this.renderList(list);
+        this.renderDetail(detail); list.scrollTop=previous;detail.scrollTop=detailScroll;
+    }
+    async enrichCurrent(){const deck=this.deck;await this.enrichCategories();if(this.deck===deck&&this.contentEl.isConnected!==false)this.render();}
+    resetSelection(){this.selectionEpoch++;this.selected=null;this.selectedName='';this.selectedRow=null;}
+    showDetail(card,row){this.selected=card;this.selectedName=row?.name||card.name;this.selectedRow=row||null;const d=this.contentEl.querySelector('.miau-decks-detail');if(!d)return;d.empty();d.scrollTop=0;this.renderDetail(d);for(const t of this.contentEl.querySelectorAll('.miau-decks-card-tile'))t.toggleClass('is-selected',!!row&&t.dataset.rowKey===rowKey(row));}
+    async selectRow(row){const epoch=++this.selectionEpoch;const deck=this.deck;const card=await this.fetchCard(row.name);if(card&&epoch===this.selectionEpoch&&deck===this.deck)this.showDetail(card,row);}
+    async saveRow(row){if(!this.deck.includes(row))return;await this.plugin.persistDecks();this.render();}
+    commanderColors(){const rows=this.deck.filter(r=>r.board==='Commander');if(!rows.length)return null;const cards=rows.map(r=>this.cache.get(canon(r.name)));return cards.every(c=>Array.isArray(c?.color_identity))?[...new Set(cards.flatMap(c=>c.color_identity))]:null;}
+
+    async switchDeck(id) {
+        const deck = this.plugin.decks.find(d => d.id === id);
+        if (!deck)
+            return;
+        await this.plugin.setActiveDeck(id);
+        this.deck = deck.cards;
+        this.resetSelection();this.render({preserveScroll:false});await this.enrichCurrent();
+    }
+    createDeck() {
+        new TextPromptModal(this.app, 'Novo deck', '', async (name) => {
+            const deck = { id: makeId(), name, cards: [] };
+            this.plugin.decks.push(deck);
+            await this.plugin.persistDecks(deck.id);
+            this.deck = [];
+            this.resetSelection();
+            this.render({preserveScroll:false});
+        }).open();
+    }
+    renameDeck() {
+        const deck = this.plugin.getActiveDeck();
+        if (!deck)
+            return;
+        new TextPromptModal(this.app, 'Renomear deck', deck.name, async (name) => { deck.name = name; await this.plugin.persistDecks(); this.render(); }).open();
+    }
+    async deleteDeck() {
+        const deck = this.plugin.getActiveDeck();
+        if (!deck || this.plugin.decks.length <= 1)
+            return;
+        const confirmed = window.confirm(`Excluir o deck “${deck.name}”?`);
+        if (!confirmed)
+            return;
+        const index = this.plugin.decks.findIndex(d => d.id === deck.id);
+        this.plugin.decks.splice(index, 1);
+        const next = this.plugin.decks[Math.max(0, index - 1)];
+        this.plugin.activeDeckId = next.id;
+        await this.plugin.persistDecks();
+        this.deck = next.cards;
+        this.resetSelection();this.render({preserveScroll:false});await this.enrichCurrent();
+    }
+    openPopout() {
+        const leaf = this.leaf;
+        const workspace = this.app.workspace;
+        if (typeof workspace.moveLeafToPopout === 'function') {
+            workspace.moveLeafToPopout(leaf, { width: 1200, height: 800 });
+            return;
+        }
+        if (typeof workspace.openPopoutLeaf === 'function') {
+            workspace.openPopoutLeaf({ type: VIEW_TYPE, active: true });
+            return;
+        }
+        new obsidian_1.Notice('A janela separada está disponível apenas na versão desktop do Obsidian.');
+    }
+    renderList(root) {
+        root.addClass('miau-decks-browser');
+        const content = root.createDiv({ cls: 'miau-decks-category-content' });
+        const categories = ['Comandante', 'Criaturas', 'Planeswalkers', 'Batalhas', 'Artefatos', 'Encantamentos', 'Mágicas instantâneas', 'Feitiços', 'Terrenos', 'Outros', 'Sideboard'];
+        const groups = new Map(categories.map(c => [c, []]));
+        for (const card of this.deck) {
+            if(this.collectionFilter==='Tenho' && !owned(card))continue;
+            if(this.collectionFilter==='Faltam' && owned(card)>=card.count)continue;
+            const cat = this.displayCategory(card);
+            (groups.get(cat)||groups.get('Outros')).push(card);
+        }
+        for (const [label, cards] of groups) {
+            if (!cards.length) continue;
+            cards.sort((a, b) => a.name.localeCompare(b.name));
+            const section = content.createDiv({ cls: 'miau-decks-section' });
+            const key = `miau-decks-collapse-${label}`;
+            const stored = window.localStorage.getItem(key);
+            const open = stored !== 'closed';
+            const header = section.createDiv({ cls: 'miau-decks-section-header' });
+            const caret = header.createSpan({ cls: 'miau-decks-section-caret', text: open ? '▾' : '▸' });
+            header.createSpan({ cls: 'miau-decks-section-title', text: `${label} (${cards.reduce((n, c) => n + c.count, 0)})` });
+            const body = section.createDiv({ cls: 'miau-decks-section-body' });
+            body.toggleClass('is-collapsed', !open);
+            header.onclick = () => {
+                const next = body.hasClass('is-collapsed');
+                body.toggleClass('is-collapsed', !next);
+                caret.setText(next ? '▾' : '▸');
+                window.localStorage.setItem(key, next ? 'open' : 'closed');
+            };
+            const grid = body.createDiv({ cls: 'miau-decks-card-grid' });
+            for (const card of cards) this.renderCardTile(grid, card);
+        }
+        if (!this.deck.length) content.createDiv({ cls: 'miau-decks-empty', text: 'Importe um deck para começar.' });
+        else if (![...groups.values()].some(x=>x.length)) content.createDiv({cls:'miau-decks-empty',text:'Nenhuma carta neste filtro.'});
+    }
+    displayCategory(card) {
+        if (card.board === 'Sideboard') return 'Sideboard';
+        if (card.board === 'Commander') return 'Comandante';
+        const cached = this.cache.get(card.name.toLowerCase());
+        const t = (cached?.type_line || '').toLowerCase();
+        if (t.includes('creature')) return 'Criaturas';
+        if (t.includes('planeswalker')) return 'Planeswalkers';
+        if (t.includes('battle')) return 'Batalhas';
+        if (t.includes('artifact')) return 'Artefatos';
+        if (t.includes('enchantment')) return 'Encantamentos';
+        if (t.includes('instant')) return 'Mágicas instantâneas';
+        if (t.includes('sorcery')) return 'Feitiços';
+        if (t.includes('land')) return 'Terrenos';
+        return 'Outros';
+    }
+    renderCardTile(root, card) {
+        const tile = root.createEl('button', { cls: 'miau-decks-card-tile',attr:{type:'button','aria-label':card.name} });
+        tile.dataset.rowKey=rowKey(card);
+        if (this.selectedRow && rowKey(card)===rowKey(this.selectedRow)) tile.addClass('is-selected');
+        const img = tile.createEl('img', { cls: 'miau-decks-grid-art', attr: { alt: card.name, loading: 'lazy' } });
+        const cached=this.cache.get(canon(card.name));const url=artUrl(cached,'small');
+        if(url)img.src=url;
+        else tile.createSpan({cls:'miau-decks-fallback-name',text:card.name});
+        tile.title=`${card.count}× ${card.name} · Tenho ${owned(card)}/${card.count}${card.note?' · Comentário':''}`;
+        if(card.count>1)tile.createSpan({cls:'miau-decks-grid-qty',text:`×${card.count}`});
+        if(owned(card)>0)tile.createSpan({cls:'miau-decks-owned-badge',text:owned(card)===card.count?'✓':`${owned(card)}/${card.count}`});
+        if(card.note) { const note=tile.createSpan({cls:'miau-decks-note-badge',attr:{title:'Tem comentário'}});S.setIcon?.(note,'message-circle'); }
+        tile.onclick=()=>this.selectRow(card);
+    }
+    renderDetail(root) {
+        if(!this.selected){root.createDiv({cls:'miau-decks-empty',text:'Clique em uma carta para abrir a ficha.'});return;}
+        const c=this.selected,row=this.selectedRow;
+        const wrap=root.createDiv({cls:'miau-decks-detail-card'});
+        const top=wrap.createDiv({cls:'miau-decks-detail-top'});
+        const left=top.createDiv({cls:'miau-decks-detail-artbox'});
+        const url=artUrl(c,'normal');if(url){const art=left.createEl('img',{cls:'miau-decks-art',attr:{alt:c.name,src:url}});art.title='Imagem da carta';}
+        const right=top.createDiv({cls:'miau-decks-detail-info'});
+        right.createEl('h2',{cls:'miau-decks-name',text:c.name});
+        if(c.mana_cost)right.createDiv({cls:'miau-decks-mana',text:c.mana_cost});
+        right.createDiv({cls:'miau-decks-type',text:c.type_line||''});
+        right.createDiv({cls:'miau-decks-oracle',text:c.oracle_text||c.card_faces?.map(f=>f.oracle_text||'').join('\n\n')||''});
+        if(row){
+            const actions=right.createDiv({cls:'miau-decks-actions'});
+            const own=actions.createEl('button',{text:owned(row)===row.count?'✓ Tenho a carta':'Tenho a carta',attr:{'aria-pressed':String(owned(row)===row.count)}});
+            own.onclick=async()=>{row.owned=owned(row)===row.count?0:row.count;await this.saveRow(row);};
+            if(row.count>1){const label=actions.createEl('label',{cls:'miau-decks-owned-count',text:'Tenho '});const n=label.createEl('input',{type:'number',attr:{min:'0',max:String(row.count),step:'1','aria-label':'Quantidade que tenho'}});n.value=String(owned(row));n.onchange=async()=>{row.owned=Math.max(0,Math.min(row.count,Math.trunc(Number(n.value)||0)));await this.saveRow(row);};label.createSpan({text:` / ${row.count}`});}
+            const note=actions.createEl('button',{cls:'miau-decks-comment-button',attr:{title:'Comentar','aria-label':'Comentar carta'}});S.setIcon?.(note,'message-circle');note.createSpan({text:'Comentário'});
+            note.onclick=()=>new CardNoteModal(this.app,row,async value=>{row.note=value;await this.saveRow(row);}).open();
+            if(row.note)right.createDiv({cls:'miau-decks-note-preview',text:row.note});
+        }
+        const prices=right.createDiv({cls:'miau-decks-prices'});
+        this.renderPrice(prices,c,'myp','MYP Cards');this.renderPrice(prices,c,'liga','LigaMagic');
+        const links=right.createDiv({cls:'miau-decks-links'});
+        const sf=safeUrl(c.scryfall_uri,['scryfall.com']);if(sf)links.createEl('a',{text:'Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
+        const li=`https://www.ligamagic.com.br/?view=cards/search&search=${encodeURIComponent(c.name)}`;
+        links.createEl('a',{text:'LigaMagic',href:li,attr:{target:'_blank',rel:'noopener noreferrer'}});
+        links.createEl('a',{text:'Fonte: MYP Cards',href:'https://mypcards.com',attr:{target:'_blank',rel:'noopener noreferrer'}});
+        this.renderSimilar(wrap,c);
+    }
+    renderPrice(root,c,provider,title){
+        const box=root.createDiv({cls:'miau-decks-price'});box.createDiv({cls:'miau-decks-price-label',text:title});
+        const val=box.createDiv({cls:'miau-decks-price-value',text:'—'}), sub=box.createDiv({cls:'miau-decks-price-caption'});
+        const key=`${provider}|${c.id||canon(c.name)}|${this.plugin.secretEpoch||0}`;
+        const set=p=>{val.setText(p.value);sub.setText(p.label||'');if(p.url){const a=sub.createEl('a',{text:' · Ver edição',href:p.url,attr:{target:'_blank',rel:'noopener noreferrer'}});}};
+        const cached=this.priceCache.get(key);if(cached&&Date.now()-cached.at<TTL)set(cached.data);
+        const btn=box.createEl('button',{text:'Consultar',attr:{title:provider==='liga'?'A consulta usa 4 créditos ReefAPI':'Consulta gratuita da API MYP Cards'}});
+        if(provider==='liga')box.createDiv({cls:'miau-decks-price-caption',text:'4 créditos ReefAPI por consulta'});
+        btn.onclick=async()=>{if(provider==='liga'&&!this.plugin.getSecret('reef')){val.setText('Configure a chave');return;}btn.disabled=true;val.setText('Consultando…');try{const p=await this.fetchPrice(provider,c,key);set(p);}catch(e){val.setText(e.status===429?'Limite atingido':'Consulta indisponível');sub.setText('Tente mais tarde.');}finally{btn.disabled=false;}};
+    }
+    async fetchPrice(provider,c,key){
+        const cached=this.priceCache.get(key);if(cached&&Date.now()-cached.at<TTL)return cached.data;
+        if(this.pendingPrices.has(key))return this.pendingPrices.get(key);
+        const job=this.fetchPriceUncached(provider,c,key).finally(()=>this.pendingPrices.delete(key));this.pendingPrices.set(key,job);return job;
+    }
+    async fetchPriceUncached(provider,c,key){
+        const secret=this.plugin.getSecret(provider==='liga'?'reef':'myp');let data;
+        if(provider==='myp'){
+            const headers={Accept:'application/json'};if(secret)headers['X-Api-Token']=secret;
+            data=quoteMyp(await jsonRequest({url:`https://mypcards.com/api/v1/magic/carta/${encodeURIComponent(c.name)}`,headers}),c);
+        }else{
+            if(!secret)throw Error('chave ausente');
+            data=quoteLiga(await jsonRequest({url:'https://api.reefapi.com/ligamagic/v1/card',method:'POST',headers:{'x-api-key':secret,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({game:'magic',card:c.name,offers_limit:0})}),c);
+        }
+        this.priceCache.set(key,{at:Date.now(),data});return data;
+    }
+    async renderSimilar(root,c){
+        const wrap=root.createDiv({cls:'miau-decks-similar'});wrap.createEl('h3',{text:'Cartas parecidas'});
+        const status=wrap.createDiv({cls:'miau-decks-similar-status',text:'Buscando cartas com características parecidas…'}),grid=wrap.createDiv({cls:'miau-decks-similar-grid'});
+        const colors=this.commanderColors(),key=`${c.oracle_id||canon(c.name)}|${colors?.join('')||'card'}|${this.plugin.settings.maxSimilar}`;
+        const load=async()=>{if(this.similarCache.has(key))return this.similarCache.get(key);let cards=[];
+            try{const result=await this.scry({url:`${API}/cards/search?q=${encodeURIComponent(similarQuery(c,colors,true))}&unique=cards&order=edhrec`});cards=rankSimilar(result.data||[],c,this.plugin.settings.maxSimilar);}catch(e){if(e.status!==404)throw e;}
+            if(!cards.length){const broad=similarQuery(c,colors,false);if(broad!==similarQuery(c,colors,true)){try{const r=await this.scry({url:`${API}/cards/search?q=${encodeURIComponent(broad)}&unique=cards&order=edhrec`});cards=rankSimilar(r.data||[],c,this.plugin.settings.maxSimilar);}catch(e){if(e.status!==404)throw e;}}}
+            this.similarCache.set(key,cards);return cards;};
+        const display=async()=>{status.setText('Buscando…');grid.empty();try{const cards=await load();if(!wrap.isConnected)return;status.setText(cards.length?'Sugestões por tipo, cores e habilidades; confira as regras.':'Nenhuma sugestão encontrada.');for(const card of cards){const b=grid.createEl('button',{attr:{title:card.name,'aria-label':card.name}});b.createEl('img',{attr:{alt:card.name,src:artUrl(card,'normal'),loading:'lazy'}});b.onclick=()=>{this.selectionEpoch++;this.showDetail(card,null);};}}catch(e){if(!wrap.isConnected)return;status.setText(e.status===429?'Limite temporário do Scryfall. Tente mais tarde.':'Não foi possível buscar similares.');const retry=status.createEl('button',{text:'Tentar novamente'});retry.onclick=()=>display();}};
+        await display();
+    }
+    async scry(args){return this.plugin.scry(args);}
+    async fetchCard(name){const key=canon(name);if(this.cache.has(key))return this.cache.get(key);if(this.pendingCards.has(key))return this.pendingCards.get(key);const task=(async()=>{try{const c=await this.scry({url:`${API}/cards/named?fuzzy=${encodeURIComponent(name)}`});if(c.object!=='card')return null;this.cache.set(key,c);return c;}catch(e){new S.Notice(e.status===429?'Limite temporário do Scryfall.':'Carta indisponível: '+name);return null;}finally{this.pendingCards.delete(key);}})();this.pendingCards.set(key,task);return task;}
+    categoryOf(name) { var _a, _b; const cached = this.cache.get(name.toLowerCase()); const t = (_b = (_a = cached === null || cached === void 0 ? void 0 : cached.type_line) === null || _a === void 0 ? void 0 : _a.toLowerCase()) !== null && _b !== void 0 ? _b : ''; if (t.includes('creature'))
+        return 'Creature'; if (t.includes('planeswalker'))
+        return 'Planeswalker'; if (t.includes('battle'))
+        return 'Battle'; if (t.includes('artifact'))
+        return 'Artifact'; if (t.includes('enchantment'))
+        return 'Enchantment'; if (t.includes('instant'))
+        return 'Instant'; if (t.includes('sorcery'))
+        return 'Sorcery'; if (t.includes('land'))
+        return 'Land'; return 'Other'; }
+    async importText(text) {
+        let parsed = [];
+        if (/^https?:\/\//i.test(text)) {
+            parsed = await importDeckUrl(text);
+            if (!parsed.length) {
+                new obsidian_1.Notice('Não consegui interpretar a URL. Cole a lista de cartas.');
+                return;
+            }
+        }
+        else
+            parsed = parseDeckText(text);
+        if (!parsed.length) {
+            new obsidian_1.Notice('Nenhuma carta reconhecida.');
+            return;
+        }
+        let deck = this.plugin.getActiveDeck();
+        if (!deck) {
+            deck = { id: makeId(), name: 'Novo deck', cards: [] };
+            this.plugin.decks.push(deck);
+            this.plugin.activeDeckId = deck.id;
+        }
+        const textName = this.plugin.deckNameFromImport(text);
+        if (textName)
+            deck.name = textName;
+        const old=new Map(deck.cards.map(r=>[rowKey(r),r]));
+        deck.cards=parsed.map(r=>{const existing=old.get(rowKey(r));return existing?{...r,owned:Math.min(r.count,owned(existing)),note:existing.note||''}:r;});
+        this.deck=deck.cards;this.resetSelection();
+        this.activeCategory = 'Todos';
+        await this.plugin.persistDecks();
+        this.render({preserveScroll:false});
+        await this.enrichCurrent();
+        new obsidian_1.Notice(`${parsed.reduce((s, c) => s + c.count, 0)} cartas importadas.`);
+    }
+    async enrichCategories() {
+        const unique = [...new Set(this.deck.map(c => c.name))].filter(n=>!this.cache.has(canon(n)));
+        for (let i = 0; i < unique.length; i += 75) {
+            const batch = unique.slice(i, i + 75);
+            try {
+                const data = await this.scry({url:`${API}/cards/collection`,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiers:batch.map(name=>({name}))})});
+                for (const c of data.data) { this.cache.set(canon(c.name), c); if(c.printed_name)this.cache.set(canon(c.printed_name),c); }
+            }
+            catch (e) { if(e.status===429 || e.status===403)break; }
+        }
+    }
+}
+function parseDeckText(text) {
+    const rows = [];
+    let board = 'Main';
+    for (const raw of text.replace(/\r/g, '').split('\n')) {
+        const line = raw.trim();
+        if (!line)
+            continue;
+        if (/^(sideboard|sb)[:]?$/i.test(line)) {
+            board = 'Sideboard';
+            continue;
+        }
+        if (/^(commander|command zone)[:]?$/i.test(line)) {
+            board = 'Commander';
+            continue;
+        }
+        const m = line.match(/^(\d+)\s*[x×]?\s+(.+?)(?:\s+\([A-Z0-9]+\))?(?:\s+\d+)?$/i);
+        if (m) {
+            const count = Math.max(1, Number(m[1]));
+            const name = m[2].replace(/\s+\[.*?\]$/, '').trim();
+            if (name.length >= 2)
+                rows.push({ name, count, board });
+        }
+    }
+    const merged = new Map();
+    for (const r of rows) {
+        const k = `${r.board}|${r.name.toLowerCase()}`;
+        const e = merged.get(k);
+        if (e)
+            e.count += r.count;
+        else
+            merged.set(k, { ...r });
+    }
+    return [...merged.values()];
+}
+async function importDeckUrl(url) {
+    var _a;
+    const m = url.match(/moxfield\.com\/decks\/([^/?#]+)/i);
+    if (m) {
+        try {
+            const r = await (0, obsidian_1.requestUrl)({ url: `https://api2.moxfield.com/v2/decks/all/${m[1]}`, headers: { 'User-Agent': 'MiauDecks/0.2', 'Accept': 'application/json' } });
+            const j = JSON.parse(r.text);
+            const rows = [];
+            const add = (obj, board) => { var _a, _b, _c, _d; if (!obj)
+                return; for (const value of Object.values(obj)) {
+                const card = (_a = value.card) !== null && _a !== void 0 ? _a : value;
+                const name = (_b = card === null || card === void 0 ? void 0 : card.name) !== null && _b !== void 0 ? _b : value.name;
+                const count = Number((_d = (_c = value.quantity) !== null && _c !== void 0 ? _c : value.count) !== null && _d !== void 0 ? _d : 1);
+                if (name)
+                    rows.push({ name, count: Math.max(1, count), board });
+            } };
+            add(j.commanders, 'Commander');
+            add(j.mainboard, 'Main');
+            add(j.sideboard, 'Sideboard');
+            if (rows.length)
+                return mergeDeckRows(rows);
+        }
+        catch (_) { }
+    }
+    try {
+        const r = await (0, obsidian_1.requestUrl)({ url, headers: { 'User-Agent': 'MiauDecks/0.2' } });
+        return parseDeckText((_a = extractDeckText(r.text)) !== null && _a !== void 0 ? _a : '');
+    }
+    catch (_) {
+        return [];
+    }
+}
+function mergeDeckRows(rows) { const map = new Map(); for (const r of rows) {
+    const k = `${r.board}|${r.name.toLowerCase()}`;
+    const old = map.get(k);
+    if (old)
+        old.count += r.count;
+    else
+        map.set(k, { ...r });
+} return [...map.values()]; }
+function extractDeckText(html) { const names = [...html.matchAll(/"name"\s*:\s*"([^"\\]{2,100})"/g)].map(m => m[1]); if (names.length < 3)
+    return null; const unique = [...new Set(names)].filter(n => /[A-Za-zÀ-ÿ]/.test(n)); return unique.map(n => `1 ${n}`).join('\n'); }
+class CardNoteModal extends S.Modal {
+    constructor(app,row,onSave){super(app);this.row=row;this.onSave=onSave;}
+    onOpen(){const root=this.contentEl;root.empty();root.createEl('h2',{text:'Comentário · '+this.row.name});const ta=root.createEl('textarea',{cls:'miau-decks-note-editor',attr:{placeholder:'Por que escolhi esta carta, possíveis substituições…',maxlength:'4000'}});ta.value=this.row.note||'';ta.focus();new S.Setting(root).addButton(b=>b.setButtonText('Cancelar').onClick(()=>this.close())).addButton(b=>b.setButtonText('Salvar').setCta().onClick(async()=>{await this.onSave(ta.value.trim());this.close();}));}
+    onClose(){this.contentEl.empty();}
+}
+class MiauDecksSettingTab extends obsidian_1.PluginSettingTab {
+    constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+    display() {
+        const root = this.containerEl;
+        root.empty();
+        root.createEl('h2', { text: 'Miau Decks' });
+        root.createEl('p',{text:'Preços consultados apenas ao clicar em Consultar. Os tokens não são salvos no arquivo do deck.'});
+        const config=(provider,title,desc)=>{const field=provider+'Secret';const st=new S.Setting(root).setName(title).setDesc(desc);
+            if(S.SecretComponent&&this.app.secretStorage){st.addComponent(el=>new S.SecretComponent(this.app,el).setValue(this.plugin.settings[field]||'').onChange(async v=>{this.plugin.settings[field]=v;this.plugin.secretEpoch++;await this.plugin.saveSettings();}));}
+            else {st.addText(t=>{t.inputEl.type='password';t.setPlaceholder('Token desta sessão').onChange(v=>{this.plugin.sessionSecrets[provider]=v.trim();this.plugin.secretEpoch++;});});root.createEl('p',{text:'Obsidian anterior a 1.11.4: o token fica apenas nesta sessão. Atualize para usar o armazenamento de segredos.'});}
+        };
+        config('myp','Token MYP Cards','Opcional. Sem token, a API permite até 10 consultas por minuto.');
+        root.createEl('a',{text:'Solicitar ou gerenciar acesso MYP Cards',href:'https://mypcards.com/acesso-api',attr:{target:'_blank',rel:'noopener noreferrer'}});
+        config('reef','Chave ReefAPI (LigaMagic)','Necessária para cotar LigaMagic; cada consulta usa quatro créditos.');
+        root.createEl('a',{text:'Gerenciar chave ReefAPI',href:'https://reefapi.com/docs',attr:{target:'_blank',rel:'noopener noreferrer'}});
+        new obsidian_1.Setting(root).setName('Cartas parecidas').addSlider(s => s.setLimits(3, 12, 1).setValue(this.plugin.settings.maxSimilar).setDynamicTooltip().onChange(async (v) => { this.plugin.settings.maxSimilar = v; await this.plugin.saveSettings(); }));
+    }
+}
+class MiauDecksPlugin extends obsidian_1.Plugin {
+    constructor() {
+        super(...arguments);
+        this.settings = {...DEFAULT_SETTINGS};
+        this.sessionSecrets={};this.secretEpoch=0;this.scryQueue=Promise.resolve();this.scryLast=0;this.scryBlockedUntil=0;
+        this.decks = [];
+        this.activeDeckId = null;
+    }
+    getSecret(provider){const ref=this.settings[provider+'Secret'];return (ref&&this.app.secretStorage?.getSecret(ref))||this.sessionSecrets[provider]||'';}
+    scry(args){const run=async()=>{if(Date.now()<this.scryBlockedUntil){const e=Error('Limite temporário');e.status=429;throw e;}const wait=Math.max(0,120-(Date.now()-this.scryLast));if(wait)await new Promise(r=>setTimeout(r,wait));this.scryLast=Date.now();try{return await requestScry(args);}catch(e){if(e.status===429||e.status===403)this.scryBlockedUntil=Date.now()+60000;throw e;}};const task=this.scryQueue.then(run);this.scryQueue=task.catch(()=>{});return task;}
+    async onload() {
+        await this.loadSettings();
+        this.registerView(VIEW_TYPE, leaf => new MiauDecksView(leaf, this));
+        this.addRibbonIcon('layers', 'Miau Decks', () => this.activateView());
+        this.addCommand({ id: 'open-miau-decks', name: 'Abrir Miau Decks', callback: () => this.activateView() });
+        this.addCommand({ id: 'open-miau-decks-popout', name: 'Abrir Miau Decks em nova janela', callback: () => this.activateView(true) });
+        this.addSettingTab(new MiauDecksSettingTab(this.app, this));
+    }
+    getActiveDeck() { var _a, _b; return (_b = (_a = this.decks.find(d => d.id === this.activeDeckId)) !== null && _a !== void 0 ? _a : this.decks[0]) !== null && _b !== void 0 ? _b : null; }
+    deckNameFromImport(text) { if (/^https?:\/\//i.test(text)) {
+        const m = text.match(/moxfield\.com\/decks\/([^/?#]+)/i);
+        return m ? m[1] : '';
+    } return ''; }
+    async activateView(popout = false) {
+        var _a;
+        const ws = this.app.workspace;
+        let leaf = (_a = ws.getLeavesOfType(VIEW_TYPE)[0]) !== null && _a !== void 0 ? _a : null;
+        if (!leaf) {
+            leaf = ws.getRightLeaf(false);
+            await leaf.setViewState({ type: VIEW_TYPE, active: true });
+        }
+        ws.revealLeaf(leaf);
+        if (popout && typeof ws.moveLeafToPopout === 'function') {
+            ws.moveLeafToPopout(leaf, { width: 1200, height: 800 });
+        }
+    }
+    async loadSettings() {
+        var _a, _b, _c, _d, _e;
+        const raw = (_a = await this.loadData()) !== null && _a !== void 0 ? _a : {};
+        this.settings={...DEFAULT_SETTINGS};const settings=raw.settings||{};for(const key of ['mypSecret','reefSecret','maxSimilar'])if(Object.prototype.hasOwnProperty.call(settings,key))this.settings[key]=settings[key];this.settings.maxSimilar=Math.max(3,Math.min(12,Math.trunc(Number(this.settings.maxSimilar)||6)));for(const key of ['mypSearchUrl','ligaSearchUrl'])if(typeof settings[key]==='string')this.settings[key]=settings[key];
+        this.decks = (_c = raw.decks) !== null && _c !== void 0 ? _c : [];
+        if (!this.decks.length && ((_d = raw.deck) === null || _d === void 0 ? void 0 : _d.length)) {
+            this.decks = [{ id: makeId(), name: 'Meu deck', cards: raw.deck }];
+        }
+        if (!this.decks.length)
+            this.decks = [{ id: makeId(), name: 'Meu deck', cards: [] }];
+        this.activeDeckId = (_e = raw.activeDeckId) !== null && _e !== void 0 ? _e : this.decks[0].id;
+        if (!this.decks.some(d => d.id === this.activeDeckId))
+            this.activeDeckId = this.decks[0].id;
+    }
+    async persistDecks(activeId = this.activeDeckId) { this.activeDeckId = activeId !== null && activeId !== void 0 ? activeId : this.activeDeckId; await this.saveData({ settings: this.settings, decks: this.decks, activeDeckId: this.activeDeckId }); }
+    async setActiveDeck(id) { if (this.decks.some(d => d.id === id)) {
+        this.activeDeckId = id;
+        await this.persistDecks(id);
+    } }
+    async saveSettings() { await this.persistDecks(); }
+}
+exports.default = MiauDecksPlugin;

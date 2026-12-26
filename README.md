@@ -1,2 +1,33 @@
-# miau-decks
-Gerenciador visual de decks de Magic para Obsidian, da família Miau Apps.
+# Miau Decks 0.3.3
+
+**Desenvolvido por: Clara Cavalcante**
+
+Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os comentários e as quantidades que você tem ficam no `data.json` do plugin, no seu cofre.
+
+## Atualizar a versão instalada
+
+1. Desative Miau Decks em Configurações → Plugins da comunidade.
+2. Extraia o ZIP. Copie `main.js`, `manifest.json` e `styles.css` para a pasta `.obsidian/plugins/miau-decks/` do mesmo cofre. No Linux, `Ctrl+H` no gerenciador de arquivos mostra `.obsidian`.
+3. **Não remova ou substitua o `data.json` que já existe.** Faça uma cópia dele antes da atualização. O ZIP não contém esse arquivo.
+4. Reative Miau Decks. O mesmo ID `miau-decks` preserva os decks existentes.
+
+## Configurações → Miau Decks
+
+- Token MYP Cards (opcional): no Obsidian 1.11.4 ou mais novo, use o seletor de segredos para criar ou escolher um segredo com o token. Em versões anteriores, o campo de senha guarda somente durante a sessão. [Acesso à API](https://mypcards.com/acesso-api).
+- Chave ReefAPI: configure da mesma forma. Não coloque o valor no `data.json`, em links, no GitHub ou em conversas. [Documentação ReefAPI](https://reefapi.com/docs/ligamagic).
+- Clique em **Consultar** para ver o preço de uma carta; nenhuma cotação paga é disparada ao abrir um deck ou ao selecionar uma carta. A consulta LigaMagic usa quatro créditos ReefAPI; confira os termos e seu saldo antes de usar. Repetições da mesma carta/edição dentro de 30 minutos nesta janela usam cache. Chave ausente não faz consulta ao ReefAPI.
+- MYP pode ser consultado sem token. Se não for possível confirmar a edição exata, o mínimo de outras edições vem explicitamente identificado como tal. A LigaMagic só apresenta preço quando a impressão/código/número e acabamento normal correspondem. Preços são indicativos, sem frete ou garantia de estoque. A fonte MYP Cards acompanha os valores.
+- Cartas parecidas vêm do Scryfall, por tipo, identidade de cor e habilidades, não de uma análise estratégica completa. O plugin faz busca limitada e distingue falha temporária de ausência de sugestões.
+- Em cada carta do deck, marque **Tenho a carta**, ajuste a quantidade para múltiplas cópias e escreva um comentário. O filtro **Faltam** mostra cartas ainda não completas. Os comentários/quantidades ficam no deck; nenhum pedido de compra é realizado.
+
+## Validação
+
+Testes estáticos e de interação com DOM simulado: 95 cartas, rolagem preservada, filtro e comentários, quantidade, consulta explícita e cache, respostas de preço sintéticas, ausência de valores secretos no arquivo de dados. Scryfall e MYP foram consultados por endpoints públicos sem credenciais em testes pontuais. Integração autenticada ReefAPI e aparência no Obsidian real ainda precisam ser validadas pelo usuário. Nenhum token real foi usado.
+
+## Distribuição
+
+A loja oficial requer repositório público, documentação e licença além dos três assets individuais em uma GitHub Release de tag coincidente com `manifest.json`. Durante o beta, BRAT pode instalar e atualizar a partir de releases do repositório. Ainda não listado na loja oficial.
+
+Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT → Add Beta Plugin, informe `claralimasilva/miau-decks` e acompanhe a versão mais recente. O GitHub Actions faz a release após os testes e não sobrescreve versões anteriores.
+
+Licença a definir antes de submissão à loja oficial.
