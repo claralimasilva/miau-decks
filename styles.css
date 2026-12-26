@@ -170,3 +170,14 @@
 .miau-decks-analysis .miau-decks-role-bar-button{display:grid;grid-template-columns:minmax(105px,1fr) minmax(20px,.85fr) 25px;gap:6px;align-items:center;padding:7px 8px;min-height:34px;height:auto!important;border-radius:8px;background:var(--background-secondary);border:1px solid transparent;box-shadow:none;text-align:left;white-space:normal;font-size:12px;cursor:pointer;}.miau-decks-analysis .miau-decks-role-bar-button[aria-pressed=true]{border-color:var(--interactive-accent);background:color-mix(in srgb,var(--interactive-accent) 12%,var(--background-secondary));}.miau-decks-role-bar-button .miau-decks-role-title:before{content:none;}.miau-decks-role-detail{display:flex;flex-direction:column;}.miau-decks-role-page{flex:1;min-height:0;}.miau-decks-role-detail .miau-decks-role-list{padding:0;margin:0;}.miau-decks-role-detail .miau-decks-role-list li{border-bottom:1px solid var(--background-modifier-border);padding:5px 2px;font-size:13px;}.miau-decks-role-pagination{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:10px;font-size:12px;}.miau-decks-role-pagination button{height:auto;min-height:30px;padding:4px 8px;}
 @media(max-width:1000px){.miau-decks-analysis-panels,.miau-decks-role-layout{grid-template-columns:minmax(0,1fr);}.miau-decks-analysis-panel{padding:10px;}.miau-decks-mana-track{height:150px;}}
 @media(max-width:580px){.miau-decks-role-bar-grid{grid-template-columns:minmax(0,1fr);}.miau-decks-analysis .miau-decks-color-row{font-size:12px;grid-template-columns:86px minmax(20px,1fr) 57px;}.miau-decks-analysis-panel{padding:8px;}}
+/* 0.3.11 role correction: drag or edit; two pages of compact rule explanations. */
+.miau-decks-analysis-tabs{max-width:540px}
+.miau-decks-role-detail .miau-decks-role-list li[draggable=true]{cursor:grab;align-items:center;padding:3px 2px}
+.miau-decks-role-detail .miau-decks-role-list li[draggable=true]:active{cursor:grabbing}
+.miau-decks-role-list li span:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.miau-decks-role-edit{font-size:11px;min-height:24px;height:auto!important;padding:2px 7px}
+.miau-decks-analysis .miau-decks-role-bar-button.miau-decks-role-drop{border-color:var(--interactive-accent);background:color-mix(in srgb,var(--interactive-accent) 28%,var(--background-secondary));outline:2px solid var(--interactive-accent)}
+.miau-decks-rule-guide{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.miau-decks-rule-guide .miau-decks-analysis-panel{padding:9px 12px;font-size:13px;line-height:1.35}
+.miau-decks-rule-guide h3{font-size:14px;margin:0 0 4px}.miau-decks-rule-guide small{display:block;color:var(--text-muted);margin-top:3px}
+@media(max-width:580px){.miau-decks-rule-guide{grid-template-columns:1fr}}
