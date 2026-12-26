@@ -2,7 +2,7 @@
 
 **Desenvolvido por: Clara Cavalcante**
 
-## Melhorias do deck (0.3.12)
+## Melhorias do deck (0.3.13)
 
 - Em **Análise do deck → Melhorias**, veja contagens locais de funções e escolha uma categoria. Se não houver comandante marcado, selecione explicitamente um ou dois para a análise; nada muda na lista.
 - A busca usa a identidade combinada e a legalidade Commander em papel do Scryfall; exige metadados exatos de todas as cartas para excluir cartas já no deck (inclusive sideboard e outras edições). Combinações Partner, Partner with, Friends forever e Background reconhecidas; demais combinações não comprovadas ficam bloqueadas. A análise não é um validador integral do deck.
@@ -18,6 +18,8 @@ Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os coment
 2. Extraia o ZIP. Copie `main.js`, `manifest.json` e `styles.css` para a pasta `.obsidian/plugins/miau-decks/` do mesmo cofre. No Linux, `Ctrl+H` no gerenciador de arquivos mostra `.obsidian`.
 3. **Não remova ou substitua o `data.json` que já existe.** Faça uma cópia dele antes da atualização. O ZIP não contém esse arquivo.
 4. Reative Miau Decks. O mesmo ID `miau-decks` preserva os decks existentes.
+
+As cartas parecidas e de melhoria exibem funções sugeridas pelo texto Oracle, também na ficha de comparação; nenhuma chamada adicional é necessária.
 
 ## Configurações → Miau Decks
 

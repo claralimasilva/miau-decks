@@ -40,7 +40,7 @@ assert.equal(rankImprovements([card('Colorless',[])],improvementContext([{name:'
     assert.equal(doc.querySelector('a[href="https://edhrec.com/recs"]').textContent,'Abrir EDHREC Recs');
     assert.equal(doc.querySelector('a[href="https://moxfield.com/"]').textContent,'Comparar no Moxfield');
     await btn('Buscar melhorias').onclick();assert.equal(calls,1);
-    assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,6);
+    assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,6);assert.equal(doc.querySelectorAll('.miau-decks-improvements-card .miau-decks-suggestion-tags').length,6);assert.match(doc.querySelector('.miau-decks-improvements-card .miau-decks-suggestion-tags').textContent,/Compra de cartas/);
     btn('Próxima').onclick();assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,2);assert.equal(calls,1);
     await btn('Buscar melhorias').onclick();assert.equal(calls,1,'cache hit');
     modal.improvementCategory='ramp';modal.clearImprovements();modal.render();fail=true;
