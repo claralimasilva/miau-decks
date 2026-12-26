@@ -63,3 +63,8 @@ a { color: var(--interactive-accent); }
 #status { position: fixed; bottom: 16px; right: 16px; max-width: min(85vw, 360px); pointer-events: none; }
 .browser-notice, .browser-blocked { padding: 14px; }
 .browser-notice { background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; }
+
+.browser-privacy { max-width: 720px; margin: 0 auto; padding: 24px; overflow-y: auto; line-height: 1.55; color: var(--text-normal); }
+.browser-privacy a { color: var(--text-normal); text-decoration: underline; }
+.browser-privacy .browser-controls { margin-top: 16px; }
+.browser-policy { box-sizing: border-box; height: 100vh; overflow-y: auto; }

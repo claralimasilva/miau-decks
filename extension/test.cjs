@@ -1,7 +1,7 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-only
 const assert = require('node:assert/strict');
-const { readFileSync, mkdtempSync, rmSync } = require('node:fs');
+const { readFileSync, readdirSync, mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
@@ -10,21 +10,27 @@ const vm = require('node:vm');
 const extension = path.join(__dirname, 'dist');
 const read = name => readFileSync(path.join(extension, name), 'utf8');
 
-function unitEnvironment(fetch) {
+function unitEnvironment(fetch, extras = {}) {
   const context = vm.createContext({
     HTMLElement: class {},
     window: { addEventListener() {} },
-    URL, Headers, AbortSignal, fetch,
+    URL, Headers, AbortSignal, fetch, ...extras,
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start};\n})();', context);
   return context.api;
 }
 
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
+  assert.deepEqual(readdirSync(extension).sort(), [
+    'LICENSE', 'app.html', 'app.js', 'background.js', 'browser.css',
+    'manifest.json', 'privacy.html', 'styles.css',
+  ]);
+  assert.match(read('privacy.html'), /Política de privacidade/);
+  assert.doesNotMatch(read('privacy.html'), /<script|<iframe/);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.content_scripts, undefined);
   assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage']);
@@ -34,6 +40,47 @@ test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   ]);
   assert.doesNotMatch(read('app.js'), /require\("obsidian"\)|moveLeafToPopout|secretStorage\.getSecret/);
   assert.equal(read('styles.css'), readFileSync(path.join(__dirname, '../styles.css'), 'utf8'));
+});
+
+test('decline reads only consent marker, not decks or session keys', async () => {
+  const reads = [];
+  const writes = [];
+  const children = [];
+  const node = () => ({
+    addClass() {}, removeClass() {}, empty() { children.length = 0; },
+    createEl(tag, options) {
+      const value = { tag, ...options };
+      children.push(value);
+      return value;
+    },
+    createDiv() { return node(); },
+  });
+  const root = node();
+  const chrome = {
+    runtime: { getURL: name => name },
+    storage: {
+      local: {
+        get: async key => { reads.push(key); return {}; },
+        set: async data => { writes.push(data); },
+      },
+      session: { get: async key => { reads.push(key); return {}; } },
+    },
+  };
+  const { start } = unitEnvironment(async () => {
+    throw Error('No query allowed before consent');
+  }, {
+    chrome,
+    navigator: { locks: { request: async (_, __, callback) => callback({}) } },
+    document: { querySelector: () => root },
+  });
+  const opening = start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reads, ['miau-decks-privacy']);
+  assert.deepEqual(writes, []);
+  children.find(child => child.text === 'Agora não').onclick();
+  await opening;
+  assert.deepEqual(reads, ['miau-decks-privacy']);
+  assert.deepEqual(writes, []);
 });
 
 test('backup supports current and legacy Obsidian data and projects only supported fields', () => {
@@ -91,10 +138,11 @@ function card(name, type, index) {
 
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYBYAAAAASUVORK5CYII=', 'base64');
 
-async function intercept(context, observed) {
+async function intercept(context, observed, all = []) {
   await context.route('https://**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    all.push(url.href);
     if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/collection') {
       const { identifiers } = request.postDataJSON();
       await route.fulfill({ json: { data: identifiers.map(({ name }) => cards.find(item => item.name === name)) } });
@@ -132,14 +180,47 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
   try {
     await launch();
     const requests = [];
-    await intercept(context, requests);
+    const allRequests = [];
+    await intercept(context, requests, allRequests);
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const appUrl = new URL('/app.html', worker.url()).href;
+    const fixtureData = {
+      decks: [{ id: 'consent-fixture', name: 'Deck privado antes do aceite',
+        cards: [{ name: cards[0].name, count: 1, board: 'Main' }] }],
+      activeDeckId: 'consent-fixture',
+    };
+    // An old disclosure version must not grant consent for this version.
+    await worker.evaluate(async data => {
+      await chrome.storage.local.set({
+        'miau-decks-data': data,
+        'miau-decks-privacy': { version: 0, accepted: true },
+      });
+    }, fixtureData);
     const opened = context.waitForEvent('page');
     await worker.evaluate(() => openDecks());
     let page = await opened;
     await page.waitForURL(appUrl);
     const click = name => page.getByRole('button', { name, exact: true }).click();
+    await page.getByRole('heading', { name: 'Privacidade do Miau Decks' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Importar deck', exact: true }).count(), 0);
+    assert.equal(allRequests.length, 0, 'no queries before consent');
+    await click('Agora não');
+    await page.getByRole('heading', { name: 'Miau Decks ainda não foi aberto' }).waitFor();
+    assert.equal(await page.getByText('Deck privado antes do aceite', { exact: true }).count(), 0);
+    assert.equal(allRequests.length, 0, 'decline does not request data');
+    const declined = await worker.evaluate(() => chrome.storage.local.get(['miau-decks-data', 'miau-decks-privacy']));
+    assert.deepEqual(declined['miau-decks-data'], fixtureData);
+    assert.deepEqual(declined['miau-decks-privacy'], { version: 0, accepted: true });
+    // Clear only the synthetic deck, then explicitly consent and run the original flow.
+    await worker.evaluate(() => chrome.storage.local.remove('miau-decks-data'));
+    await click('Rever aviso de privacidade');
+    await page.getByRole('heading', { name: 'Privacidade do Miau Decks' }).waitFor();
+    await click('Aceitar e abrir');
+    await page.getByRole('button', { name: 'Importar deck', exact: true }).waitFor();
+    assert.deepEqual(
+      (await worker.evaluate(() => chrome.storage.local.get('miau-decks-privacy')))['miau-decks-privacy'],
+      { version: 1, accepted: true },
+    );
     await click('Importar deck');
     await page.locator('textarea').fill('Commander\n1 Líder de Teste\n\nSideboard\n3 Terreno de Teste');
     await click('Importar');

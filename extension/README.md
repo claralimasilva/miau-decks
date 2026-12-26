@@ -27,6 +27,12 @@ Os destinos autorizados para consultas são Scryfall, Moxfield API2, MYP Cards, 
 
 Cofre, comandos, janela destacável, seletor de segredos, temas instalados e fontes personalizadas do Obsidian dependem do Obsidian. A transferência de dados entre ele e o navegador é feita pelo JSON, manualmente.
 
+## Privacidade e distribuição
+
+No primeiro uso, o aviso de privacidade exige aceite antes de ler decks ou chaves e iniciar consultas. Se você recusar, o gerenciador não será aberto; é possível rever o aviso. A [minuta da política](PRIVACY.md) também fica no pacote em `privacy.html` e está acessível em Ajustes.
+
+O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. **Não enviar à loja ainda:** falta o ícone próprio em PNG (16, 32, 48 e 128 px), URL pública da política e contato público verificado, revisão das permissões e validação da versão final.
+
 ## Validação e licença
 
 `npm ci --prefix extension --ignore-scripts`, `npm exec --prefix extension -- playwright install chromium` e `npm test --prefix extension` executam os testes. O teste de integração usa um perfil Chromium temporário e respostas sintéticas para arte, metadados, sugestões e preços. O workflow de PR executa os testes sem publicar a extensão.

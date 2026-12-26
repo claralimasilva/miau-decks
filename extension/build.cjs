@@ -6,8 +6,10 @@ const { deckSource } = require('../scripts/source.cjs');
 const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
 const output = path.join(__dirname, 'dist');
 
+// The distribution is an allowlist, not an accumulation from earlier builds.
+fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
-for (const name of ['app.html', 'browser.css', 'background.js', 'manifest.json']) {
+for (const name of ['app.html', 'browser.css', 'background.js', 'manifest.json', 'privacy.html']) {
   fs.copyFileSync(path.join(__dirname, name), path.join(output, name));
 }
 fs.copyFileSync(path.join(__dirname, '../src/styles.css'), path.join(output, 'styles.css'));

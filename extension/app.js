@@ -1,6 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-only
 const PORTABLE_SETTINGS = ['maxSimilar', 'splitRatio'];
 
+const PRIVACY_KEY = 'miau-decks-privacy';
+const PRIVACY_VERSION = 1;
+
+function privacyLink(root) {
+  return root.createEl('a', {
+    text: 'Política de privacidade',
+    href: chrome.runtime.getURL('privacy.html'),
+    attr: { target: '_blank', rel: 'noopener noreferrer' },
+  });
+}
+
+async function requestPrivacyConsent(root) {
+  // Read only the consent marker; do not hydrate decks or secrets before agreement.
+  const saved = (await chrome.storage.local.get(PRIVACY_KEY))[PRIVACY_KEY];
+  if (saved?.version === PRIVACY_VERSION && saved.accepted === true) return true;
+  root.addClass('browser-privacy');
+  root.createEl('h1', { text: 'Privacidade do Miau Decks' });
+  root.createEl('p', { text: 'Seus decks, coleção, comentários e preferências ficam neste perfil do navegador. Não há conta, sincronização remota, anúncios ou telemetria próprios.' });
+  root.createEl('p', { text: 'Para exibir cartas, artes, sugestões e importar decks públicos, consultamos Scryfall e Moxfield. Consultas de preços enviam o nome da carta ao MYP Cards ou ReefAPI (LigaMagic); sua chave, se informada, fica somente na sessão e acompanha a consulta ao serviço correspondente. A cotação de câmbio vem do Banco Central. Esses serviços recebem seus dados de consulta e dados técnicos de conexão.' });
+  root.createEl('p', { text: 'O armazenamento local não é um cofre criptografado. Não inclua informações pessoais sensíveis nos comentários ou nomes dos decks. Você pode exportar um backup sem chaves em Ajustes ou remover a extensão para apagar os dados locais.' });
+  privacyLink(root);
+  const controls = root.createDiv({ cls: 'browser-controls' });
+  const accept = controls.createEl('button', { text: 'Aceitar e abrir', cls: 'mod-cta', type: 'button' });
+  const decline = controls.createEl('button', { text: 'Agora não', type: 'button' });
+  return new Promise(resolve => {
+    accept.onclick = async () => {
+      accept.disabled = true;
+      decline.disabled = true;
+      try {
+        await chrome.storage.local.set({ [PRIVACY_KEY]: { version: PRIVACY_VERSION, accepted: true } });
+        root.empty();
+        root.removeClass('browser-privacy');
+        resolve(true);
+      } catch (error) {
+        reportError(error);
+        accept.disabled = false;
+        decline.disabled = false;
+      }
+    };
+    decline.onclick = () => {
+      root.empty();
+      root.createEl('h1', { text: 'Miau Decks ainda não foi aberto' });
+      root.createEl('p', { text: 'Nenhum deck ou chave foi carregado. Você pode rever o aviso quando quiser.' });
+      privacyLink(root);
+      root.createEl('button', { text: 'Rever aviso de privacidade', type: 'button' }).onclick = () => location.reload();
+      resolve(false);
+    };
+  });
+}
+
+
 function portableData({ settings, decks, activeDeckId, priceQuotes, exchange }) {
   return {
     settings: Object.fromEntries(PORTABLE_SETTINGS.filter(key => settings?.[key] != null).map(key => [key, settings[key]])),
@@ -97,6 +148,7 @@ class BrowserSettings extends Modal {
     const root = this.contentEl;
     root.createEl('h2', { text: 'Ajustes do Miau Decks' });
     root.createEl('p', { text: 'As chaves ficam nesta sessão do navegador. Preços são consultados ao clicar em Consultar ou Atualizar.' });
+    privacyLink(root);
     const inputs = {};
     for (const [provider, title] of [
       ['myp', 'Token MYP Cards (opcional)'],
@@ -154,6 +206,7 @@ async function start() {
       root.createEl('button', { text: 'Tentar novamente' }).onclick = () => location.reload();
       return;
     }
+    if (!await requestPrivacyConsent(root)) return;
     const store = new MiauDecksPlugin();
     await store.loadSettings();
     store.sessionSecrets = (await chrome.storage.session.get(SECRET_KEY))[SECRET_KEY] ?? {};
