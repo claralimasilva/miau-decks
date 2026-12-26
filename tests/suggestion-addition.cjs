@@ -7,7 +7,7 @@ vm.runInContext(fs.readFileSync(path.resolve(__dirname,'mock.js'),'utf8'),sandbo
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.helpers={planSuggestionAddition,suggestionAdditionRows,deckStats,DeckAnalysisModal};',sandbox);
 const {planSuggestionAddition,suggestionAdditionRows,deckStats,DeckAnalysisModal}=window.helpers;
 const card=(name,extra={})=>({name,oracle_id:name,object:'card',type_line:'Legendary Creature — Cat',legalities:{commander:'legal'},games:['paper'],color_identity:['R'],oracle_text:'Draw a card.',keywords:[],cmc:3,...extra});
-const leader=card('Leader'),land=card('Land',{type_line:'Basic Land',oracle_text:'{T}: Add {R}.'}),draw=card('Draw'),side=card('Side'),newCard=card('New',{prices:{usd:'1.00'},scryfall_uri:'https://scryfall.com/card/test/1'});
+const leader=card('Leader'),land=card('Land',{type_line:'Basic Land',oracle_text:'{T}: Add {R}.'}),draw=card('Draw',{image_uris:{normal:'https://cards.scryfall.io/normal/front/a/b/mock.jpg',small:'https://cards.scryfall.io/small/front/a/b/mock.jpg'}}),side=card('Side'),newCard=card('New',{prices:{usd:'1.00'},scryfall_uri:'https://scryfall.com/card/test/1'});
 const rows=[{name:'Leader',board:'Commander',count:1,owned:1,note:'Leader note'},{name:'Land',board:'Main',count:98,owned:98,note:'Lands note',functions:[]},{name:'Draw',board:'Main',count:1,owned:1,note:'Save me',functions:['draw']},{name:'Side',board:'Sideboard',count:2,owned:1,note:'Side note'}];
 const cache=new Map([leader,land,draw,side].map(c=>[c.name.toLowerCase(),c]));
 const total=rs=>rs.filter(r=>r.board!=='Sideboard').reduce((n,r)=>n+r.count,0);
@@ -34,7 +34,7 @@ const partial=rows.map(r=>r.name==='Land'?{...r,count:97}:r);const add=planSugge
     const btn=label=>Array.from(modal.contentEl.querySelectorAll('button')).find(b=>b.textContent===label);
     const detail=()=>modal.contentEl.querySelector('button[aria-label="Ver detalhes de New"]').onclick();
     detail();btn('Adicionar ao deck').onclick();assert.equal(JSON.stringify(deck.cards),before);
-    assert.ok(btn('Revisar troca').disabled);assert.ok(!modal.contentEl.querySelector('.miau-decks-suggestion-swap-choice[aria-pressed=true]'));
+    assert.ok(btn('Revisar troca').disabled);const realPreview=modal.contentEl.querySelector('button[aria-label="Ampliar Draw"]');assert.ok(realPreview.querySelector('img'));realPreview.onclick();assert.ok(modal.contentEl.querySelector('.miau-decks-swap-zoom img'));btn('Fechar visualização').onclick();const preview=modal.contentEl.querySelector('button[aria-label="Ampliar Land"]');assert.equal(preview.textContent,'Sem imagem');preview.onclick();assert.match(modal.contentEl.textContent,/Imagem indisponível/);assert.ok(btn('Revisar troca').disabled);btn('Fechar visualização').onclick();assert.equal(JSON.stringify(deck.cards),before);assert.ok(!modal.contentEl.querySelector('.miau-decks-suggestion-swap-choice[aria-pressed=true]'));
     const search=modal.contentEl.querySelector('input[aria-label="Pesquisar carta para retirar"]');search.value='draw';search.oninput();
     assert.equal(modal.contentEl.querySelectorAll('.miau-decks-suggestion-swap-choice').length,1);modal.contentEl.querySelector('.miau-decks-suggestion-swap-choice').onclick();assert.match(modal.contentEl.textContent,/sai 1× Draw · entra 1× New/);btn('Revisar troca').onclick();assert.equal(JSON.stringify(deck.cards),before);assert.match(modal.contentEl.textContent,/Sai: 1× Draw/);
     btn('Cancelar inclusão/troca').onclick();assert.equal(JSON.stringify(deck.cards),before);
