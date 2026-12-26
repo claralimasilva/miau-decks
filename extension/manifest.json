@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Miau Decks",
-  "description": "Gerenciador visual de decks de Magic.",
+  "name": "Miau Decks [BETA]",
+  "description": "Gerenciador visual de decks de Magic. THIS EXTENSION IS FOR BETA TESTING.",
   "version": "0.3.19",
   "minimum_chrome_version": "116",
   "icons": {

@@ -1,7 +1,7 @@
 'use strict';
 // SPDX-License-Identifier: GPL-3.0-only
 const assert = require('node:assert/strict');
-const { readFileSync, readdirSync, mkdtempSync, rmSync } = require('node:fs');
+const { readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
@@ -25,6 +25,10 @@ function unitEnvironment(fetch, extras = {}) {
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.name, 'Miau Decks [BETA]');
+  assert.match(manifest.description, /THIS EXTENSION IS FOR BETA TESTING/);
+  assert.ok(manifest.description.length <= 132);
+  assert.equal(manifest.version, JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8')).version);
   assert.deepEqual(readdirSync(extension).sort(), [
     'LICENSE', 'app.html', 'app.js', 'background.js', 'browser.css', 'icons',
     'manifest.json', 'privacy.html', 'styles.css',
@@ -457,6 +461,47 @@ const printRequests = urls => urls.filter(value => new URL(value).searchParams.g
 
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYBYAAAAASUVORK5CYII=', 'base64');
 
+// Listing captures use the real extension with fabricated, unmistakably
+// synthetic artwork instead of network images or real user data.
+function screenshotArtwork(url) {
+  const land = url.pathname.includes('test-2');
+  const back = url.pathname.includes('preferred-b');
+  const palette = land ? ['#b2d9ac', '#3c725f'] : back ? ['#a5b3df', '#594f82'] : ['#f4bbd1', '#77506d'];
+  const label = land ? 'Terreno de teste' : back ? 'Verso de teste' : 'Carta de teste';
+  const shape = land
+    ? '<path d="M31 184 86 105 130 175 184 114 225 181Z" fill="#497f6c"/><path d="M40 222Q112 190 214 222" stroke="#426b5a" fill="none" stroke-width="9"/>'
+    : '<path d="M68 146 70 91 103 116Q128 105 153 116L186 91 188 146Q201 185 178 218Q128 252 78 218Q55 185 68 146Z" fill="#f9efe9"/><circle cx="104" cy="171" r="5" fill="#553e56"/><circle cx="152" cy="171" r="5" fill="#553e56"/><path d="M121 190Q128 198 135 190" stroke="#553e56" stroke-width="4" fill="none" stroke-linecap="round"/>';
+  return [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="352" viewBox="0 0 256 352">',
+    '<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="' + palette[0] + '"/><stop offset="1" stop-color="' + palette[1] + '"/></linearGradient></defs>',
+    '<rect width="256" height="352" rx="12" fill="#2d2536"/><rect x="10" y="10" width="236" height="332" rx="8" fill="url(#bg)"/>',
+    '<circle cx="128" cy="169" r="91" fill="#fff" opacity=".18"/>' + shape,
+    '<rect x="24" y="266" width="208" height="58" rx="8" fill="#fff" opacity=".85"/>',
+    '<text x="128" y="288" font-size="14" font-family="sans-serif" text-anchor="middle" fill="#3e3047">' + label + '</text>',
+    '<text x="128" y="307" font-size="10" font-family="sans-serif" text-anchor="middle" fill="#66546f">Arte sintética</text></svg>',
+  ].join('');
+}
+
+async function captureBetaScreenshot(page) {
+  if (process.env.MIAU_CAPTURE_BETA_SCREENSHOT !== '1') return;
+  const folder = path.join(__dirname, 'artifacts');
+  mkdirSync(folder, { recursive: true });
+  const previous = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  try {
+    await page.evaluate(() => document.fonts.ready.then(() => {}));
+    await page.waitForFunction(() => document.querySelector('.miau-decks-art')?.naturalWidth > 0);
+    const screenshot = path.join(folder, 'Miau-Decks-BETA-1280x800.png');
+    await page.screenshot({ path: screenshot, type: 'png', animations: 'disabled', scale: 'css' });
+    const png = readFileSync(screenshot);
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(png.readUInt32BE(16), 1280);
+    assert.equal(png.readUInt32BE(20), 800);
+  } finally {
+    if (previous) await page.setViewportSize(previous);
+  }
+}
+
 async function intercept(context, observed, all = []) {
   await context.route('https://**/*', async route => {
     const request = route.request();
@@ -474,7 +519,11 @@ async function intercept(context, observed, all = []) {
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/named') {
       await route.fulfill({ json: cards.find(item => item.name === url.searchParams.get('fuzzy')) });
     } else if (url.hostname === 'cards.scryfall.io') {
-      await route.fulfill({ body: pixel, contentType: 'image/png' });
+      if (process.env.MIAU_CAPTURE_BETA_SCREENSHOT === '1') {
+        await route.fulfill({ body: screenshotArtwork(url), contentType: 'image/svg+xml' });
+      } else {
+        await route.fulfill({ body: pixel, contentType: 'image/png' });
+      }
     } else if (url.hostname === 'mypcards.com') {
       observed.push((await request.allHeaders())['x-api-token']);
       await route.fulfill({ json: { cards: [{
@@ -572,6 +621,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
       .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
     assert.equal(await decorativeIcon.textContent(), '▥');
+    await captureBetaScreenshot(page);
     await click('Análise do deck');
     await page.getByRole('dialog').getByText('Visão geral').waitFor();
     await click('Fechar');

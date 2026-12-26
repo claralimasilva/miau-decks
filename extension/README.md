@@ -1,15 +1,15 @@
-# Miau Decks para Chrome e Brave
+# Miau Decks [BETA] para Chrome e Brave
 
 **Desenvolvido por Clara Cavalcante**
 
-Extensão Manifest V3. O botão da extensão abre o gerenciador em uma aba própria. Ao clicar de novo, a aba aberta volta ao primeiro plano. Se a aba for duplicada manualmente, apenas a primeira pode editar os decks.
+Extensão Manifest V3 para testes beta. A versão de distribuição se identifica como **Miau Decks [BETA]** e declara `THIS EXTENSION IS FOR BETA TESTING` na descrição. O botão da extensão abre o gerenciador em uma aba própria. Ao clicar de novo, a aba aberta volta ao primeiro plano. Se a aba for duplicada manualmente, apenas a primeira pode editar os decks.
 
 ## Instalação local
 
 1. Na raiz do repositório, execute `node extension/build.cjs` com Node.js 22.
 2. Abra `chrome://extensions` no Chrome ou `brave://extensions` no Brave. É necessário Chromium 116 ou superior.
 3. Ative o **Modo do desenvolvedor**, clique em **Carregar sem compactação** e selecione a pasta `extension/dist`.
-4. No menu de extensões, fixe **Miau Decks** e clique no ícone.
+4. No menu de extensões, fixe **Miau Decks [BETA]** e clique no ícone.
 
 Depois de atualizar o código, gere o build novamente e clique em **Recarregar** na tela de extensões. Use o mesmo perfil e o mesmo caminho da pasta carregada para manter a identidade local da extensão.
 
@@ -33,10 +33,10 @@ Cofre, comandos, janela destacável, seletor de segredos, temas instalados e fon
 
 No primeiro uso, o aviso de privacidade exige aceite antes de ler decks ou chaves e iniciar consultas. Se você recusar, o gerenciador não será aberto; é possível rever o aviso. A [minuta da política](PRIVACY.md) também fica no pacote em `privacy.html` e está acessível em Ajustes.
 
-O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). **Não enviar à loja ainda:** falta URL pública da política e validação da versão final.
+O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). **Não enviar à loja ainda:** falta URL pública da política, validação da versão final e escolha da visibilidade do beta. Se já existir um item beta no painel da Chrome Web Store, preserve o ID desse item e verifique se a versão do pacote é superior à publicada antes de atualizar; não crie uma segunda listagem por engano.
 
 ## Validação e licença
 
-`npm ci --prefix extension --ignore-scripts`, `npm exec --prefix extension -- playwright install chromium` e `npm test --prefix extension` executam os testes. O teste de integração usa um perfil Chromium temporário e respostas sintéticas para arte, metadados, sugestões e preços. O workflow de PR executa os testes sem publicar a extensão.
+`npm ci --prefix extension --ignore-scripts`, `npm exec --prefix extension -- playwright install chromium` e `npm test --prefix extension` executam os testes. O teste de integração usa um perfil Chromium temporário e respostas sintéticas para arte, metadados, sugestões e preços. O workflow de PR executa os testes sem publicar a extensão. Com `MIAU_CAPTURE_BETA_SCREENSHOT=1`, o teste Chromium captura a interface real em 1280 × 800 com dados e artes sintéticos, sem consultas reais. Após os testes, a CI gera um ZIP determinístico da distribuição e disponibiliza somente `Miau-Decks-BETA.zip` e `Miau-Decks-BETA-1280x800.png` como artefatos associados ao SHA testado. Nenhum deles é enviado à loja.
 
 O código é distribuído sob [GPL-3.0-only](../LICENSE), com os mesmos termos do plugin.
