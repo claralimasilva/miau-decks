@@ -1,7 +1,7 @@
 {
   "id": "miau-decks",
   "name": "Miau Decks",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "minAppVersion": "1.5.0",
   "description": "Gerenciador visual de decks de Magic para Obsidian.",
   "author": "Clara Cavalcante",
