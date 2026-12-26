@@ -426,7 +426,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         
         this.activeCategory = 'Todos';
         this.collectionFilter = 'Todos';
-        this.selectedRow = null; this.comparison=null; this.selectionEpoch=0; this.similarCache=new Map(); this.improvementCache=new Map(); this.pendingCards=new Map();this.pendingPrices=new Map();this.savingCommanders=false;this.savingSuggestion=false;this.suggestionUndo=null;this.printCache=new Map();this.printPending=new Map();this.savingArt=false;
+        this.selectedRow = null; this.comparison=null; this.selectionEpoch=0; this.similarCache=new Map(); this.improvementCache=new Map(); this.pendingCards=new Map();this.pendingPrices=new Map();this.savingCommanders=false;this.savingSuggestion=false;this.suggestionUndo=null;this.printCache=new Map();this.printPending=new Map();this.savingArt=false;this.artPicker=null;
         this.plugin = plugin;
     }
 // @obsidian begin
@@ -434,8 +434,9 @@ class MiauDecksView extends obsidian_1.ItemView {
     getDisplayText() { return 'Miau Decks'; }
 // @obsidian end
     async onOpen() { this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
-    async onClose() { this.selectionEpoch++; this.contentEl.empty(); }
+    async onClose() { this.selectionEpoch++; this.closeArtPicker(); this.contentEl.empty(); }
     render({preserveScroll=true}={}) {
+        if(this.artPicker&&!this.artPicker.selectionCurrent())this.closeArtPicker();
         const previous = preserveScroll ? this.contentEl.querySelector('.miau-decks-list')?.scrollTop || 0 : 0;
         const detailScroll=preserveScroll ? this.contentEl.querySelector('.miau-decks-detail')?.scrollTop || 0 : 0;
         const root = this.contentEl;
@@ -498,9 +499,9 @@ class MiauDecksView extends obsidian_1.ItemView {
         divider.onkeydown=e=>{const values={ArrowLeft:ratio-3,ArrowRight:ratio+3,Home:25,End:75};if(!(e.key in values))return;e.preventDefault();apply(values[e.key]);store();};
     }
     async enrichCurrent(){const deck=this.deck;await this.enrichCategories();if(this.deck===deck&&this.contentEl.isConnected!==false)this.render();}
-    resetSelection(){this.selectionEpoch++;this.selected=null;this.selectedName='';this.selectedRow=null;this.comparison=null;}
+    resetSelection(){this.selectionEpoch++;this.closeArtPicker();this.selected=null;this.selectedName='';this.selectedRow=null;this.comparison=null;}
     showDetail(card,row){this.comparison=null;this.selected=card;this.selectedName=row?.name||card.name;this.selectedRow=row||null;const d=this.contentEl.querySelector('.miau-decks-detail');if(!d)return;d.empty();d.scrollTop=0;this.renderDetail(d);for(const t of this.contentEl.querySelectorAll('.miau-decks-card-tile'))t.toggleClass('is-selected',!!row&&t.dataset.rowKey===rowKey(row));}
-    async selectRow(row){const epoch=++this.selectionEpoch;const deck=this.deck;const card=await this.fetchCard(row.name);if(card&&epoch===this.selectionEpoch&&deck===this.deck)this.showDetail(card,row);}
+    async selectRow(row){const epoch=++this.selectionEpoch;this.closeArtPicker();const deck=this.deck;const card=await this.fetchCard(row.name);if(card&&epoch===this.selectionEpoch&&deck===this.deck)this.showDetail(card,row);}
     async saveRow(row){if(!this.deck.includes(row))return;await this.plugin.persistDecks();this.render();}
     commanderColors(){const rows=this.deck.filter(r=>r.board==='Commander');if(!rows.length)return null;const cards=rows.map(r=>this.cache.get(canon(r.name)));return cards.every(c=>Array.isArray(c?.color_identity))?[...new Set(cards.flatMap(c=>c.color_identity))]:null;}
     openCommanderSelection(row,deck=this.plugin.getActiveDeck(),onSaved=()=>{}){
@@ -718,7 +719,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         const top=root.createDiv({cls:'miau-decks-detail-top'});
         const left=top.createDiv({cls:'miau-decks-detail-artbox'});
         const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});zoom.onclick=()=>new CardZoomModal(this.app,c,row).open();}
-        if(row&&confirmedPrintSearch(c)&&cardAliases(c).includes(canon(row.name))){const select=left.createEl('button',{text:'Outras artes',attr:{type:'button'}});select.onclick=()=>this.openArtPicker(root,left,select,c,row);if(row.preferredArt?.oracleId===c.oracle_id)left.createDiv({cls:'miau-decks-art-label',text:'Arte preferida · '+row.preferredArt.edition+' #'+row.preferredArt.collector+' (visual apenas)'});}
+        if(row&&confirmedPrintSearch(c)&&cardAliases(c).includes(canon(row.name))){const select=left.createEl('button',{cls:'miau-decks-art-trigger',text:'Outras artes',attr:{type:'button'}});select.onclick=()=>this.openArtPicker(root,left,select,c,row);if(row.preferredArt?.oracleId===c.oracle_id)left.createDiv({cls:'miau-decks-art-label',text:'Arte preferida · '+row.preferredArt.edition+' #'+row.preferredArt.collector+' (visual apenas)'});}
         const right=top.createDiv({cls:'miau-decks-detail-info'});
         right.createEl('h2',{cls:'miau-decks-name',text:c.name});
         if(c.mana_cost)right.createDiv({cls:'miau-decks-mana',text:c.mana_cost});
@@ -736,8 +737,9 @@ class MiauDecksView extends obsidian_1.ItemView {
             const tags=assignedRoles(row,c);if(tags.length){const tagBox=right.createDiv({cls:'miau-decks-role-tags',attr:{title:Array.isArray(row.functions)?'Funções personalizadas':'Sugestões automáticas; clique em Funções para ajustar'}});for(const k of tags)tagBox.createSpan({text:ROLE_NAMES[k]});}
             if(row.note)right.createDiv({cls:'miau-decks-note-preview',text:row.note});
         }else renderSuggestionRoles(right,c);
-        const quoteArea=top.createDiv({cls:'miau-decks-quote-area'});const prices=quoteArea.createDiv({cls:'miau-decks-prices'});
-        if(row?.preferredArt?.oracleId===c.oracle_id)prices.createDiv({cls:'miau-decks-art-label',text:'Preços e links da carta original, não da arte escolhida.'});this.renderPrice(prices,c,'myp','MYP Cards');this.renderPrice(prices,c,'liga','LigaMagic');
+        const quoteArea=right.createDiv({cls:'miau-decks-quote-area'});
+        if(row?.preferredArt?.oracleId===c.oracle_id)quoteArea.createDiv({cls:'miau-decks-art-label',text:'Preços e links da carta original, não da arte escolhida.'});
+        const prices=quoteArea.createDiv({cls:'miau-decks-prices'});this.renderPrice(prices,c,'myp','MYP Cards');this.renderPrice(prices,c,'liga','LigaMagic');
         const links=quoteArea.createDiv({cls:'miau-decks-links'});
         const sf=safeUrl(c.scryfall_uri,['scryfall.com']);if(sf)links.createEl('a',{text:'Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
         const li=`https://www.ligamagic.com.br/?view=cards/search&search=${encodeURIComponent(c.name)}`;
@@ -758,49 +760,122 @@ class MiauDecksView extends obsidian_1.ItemView {
             this.printCache.set(key,{at:Date.now(),result});return result;
         })().finally(()=>this.printPending.delete(key));this.printPending.set(key,work);return work;
     }
+    closeArtPicker(){this.artPicker?.close();}
     openArtPicker(root,left,trigger,c,row){
-        if(root.querySelector('.miau-decks-art-picker')||this.savingArt)return;
+        if(this.artPicker||this.savingArt)return;
         const deck=this.plugin.getActiveDeck(),rows=this.deck,epoch=this.selectionEpoch,oracle=c.oracle_id;
         if(!confirmedPrintSearch(c)||!deck||deck.cards!==rows||!rows.includes(row)||rows.filter(r=>rowKey(r)===rowKey(row)).length!==1)return;
-        const picker=root.createDiv({cls:'miau-decks-art-picker',attr:{role:'region','aria-label':'Outras artes de '+c.name}});
-        const current=()=>picker.isConnected&&this.plugin.getActiveDeck()===deck&&this.deck===rows&&deck.cards===rows&&rows.includes(row)&&rows.filter(r=>rowKey(r)===rowKey(row)).length===1&&this.selectionEpoch===epoch&&this.selectedRow===row&&this.selected?.oracle_id===oracle;
-        const close=picker.createEl('button',{text:'Fechar artes',attr:{type:'button'}});
-        close.onclick=()=>{picker.remove();trigger.focus?.();};picker.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation?.();close.onclick();}};
-        picker.createEl('h3',{text:'Outras artes · '+c.name});picker.createEl('p',{text:'Escolha somente a imagem. Edição, quantidade, funções e preços permanecem os mesmos.'});
-        const status=picker.createDiv({attr:{'aria-live':'polite'}}),grid=picker.createDiv({cls:'miau-decks-art-grid'}),nav=picker.createDiv({cls:'miau-decks-role-pagination'});
-        let source=1,index=0,results=[],more=false,busy=false;
-        const save=async pref=>{
-            if(!current()||this.savingArt||this.savingSuggestion||this.savingCommanders)return;
-            this.savingArt=true;const old=row.preferredArt;
-            if(pref)row.preferredArt=pref;else delete row.preferredArt;
-            try{await this.plugin.persistDecks();}
-            catch(_){if(old===undefined)delete row.preferredArt;else row.preferredArt=old;if(current())status.setText('Não foi possível salvar. A arte anterior foi mantida.');return;}
-            finally{this.savingArt=false;}
+        const selectionCurrent=()=>this.plugin.getActiveDeck()===deck&&this.deck===rows&&deck.cards===rows&&rows.includes(row)&&rows.filter(r=>rowKey(r)===rowKey(row)).length===1&&this.selectionEpoch===epoch&&this.selectedRow===row&&this.selected?.oracle_id===oracle;
+        const baseline=JSON.stringify(row.preferredArt??null);
+        const modal=new S.Modal(this.app);
+        this.artPicker=modal;
+        modal.selectionCurrent=selectionCurrent;
+        let closed=false,saving=false,busy=false,source=0,index=0,more=false,loaded=false;
+        const picker=modal.contentEl;
+        const original={printingId:c.id,pref:null,label:'Arte original',images:visualFaces(null,c,'large')};
+        const results=[original];
+        const stored=row.preferredArt;
+        if(stored?.oracleId===oracle&&uuid(stored.printingId)&&stored.printingId!==c.id&&Array.isArray(stored.images)&&stored.images.length>0&&stored.images.length<=2){
+            const images=stored.images.map(f=>({name:String(f?.name||c.name).slice(0,200),normal:artImage(f?.normal),small:artImage(f?.small),large:artImage(f?.large)}));
+            if(images.every(f=>f.normal)){
+                const pref={oracleId:oracle,printingId:stored.printingId,edition:String(stored.edition||'').slice(0,120),collector:String(stored.collector||'').slice(0,30),images};
+                results.push({printingId:pref.printingId,pref,label:pref.edition+' #'+pref.collector,images:pref.images.map(f=>({name:f.name,url:f.large||f.normal}))});index=1;
+            }
+        }
+        const current=()=>!closed&&this.artPicker===modal&&picker.isConnected&&selectionCurrent();
+        const restoreFocus=()=>{if(trigger.isConnected)trigger.focus?.();else if(selectionCurrent())this.contentEl.querySelector('.miau-decks-comparison-host .miau-decks-art-trigger')?.focus?.();};
+        const hostClose=modal.close.bind(modal);
+        modal.close=()=>{if(closed||saving)return;closed=true;if(this.artPicker===modal)this.artPicker=null;hostClose();};
+        modal.onClose=()=>{closed=true;if(this.artPicker===modal)this.artPicker=null;picker.empty();restoreFocus();};
+        let status,preview,caption,previous,next,use,reset,cancel;
+        const render=()=>{
             if(!current())return;
-            picker.remove();const host=this.contentEl.querySelector('.miau-decks-comparison-host');if(host){this.renderComparison(host);[...host.querySelectorAll('button')].find(b=>b.textContent==='Outras artes')?.focus?.();}
+            const item=results[index];preview.empty();
+            if(item.images.length){for(const face of item.images)preview.createEl('img',{attr:{src:face.url,alt:face.name}});}
+            else preview.createDiv({cls:'miau-decks-art-label',text:'Sem imagem original disponível.'});
+            caption.setText(item.label+' · '+(index+1)+' de '+results.length+(more&&source<5?' (mais disponíveis)':''));
+            previous.disabled=saving||busy||index===0;
+            next.disabled=saving||busy||(index===results.length-1&&(!more||source>=5));
+            use.disabled=saving||busy||!loaded||JSON.stringify(row.preferredArt??null)!==baseline;
+            reset.disabled=saving||JSON.stringify(row.preferredArt??null)!==baseline;
+            cancel.disabled=saving;
+            if(root.ownerDocument){const shell=modal.modalEl??picker.closest('.modal');for(const b of shell?.querySelectorAll?.('.browser-modal-close,.modal-close-button')||[])b.setAttribute('aria-disabled',String(saving));}
+        };
+        const repaint=()=>{
+            if(!selectionCurrent())return;
+            const host=this.contentEl.querySelector('.miau-decks-comparison-host');if(host){this.renderComparison(host);host.querySelector('.miau-decks-art-trigger')?.focus?.();}
             for(const tile of this.contentEl.querySelectorAll('.miau-decks-card-tile'))if(tile.dataset.rowKey===rowKey(row)){const image=tile.querySelector('img');const f=visualFaces(row,c,'small')[0];if(image&&f){image.src=f.url;tile.querySelector('.miau-decks-fallback-name')?.remove();}else if(image){image.removeAttribute('src');if(!tile.querySelector('.miau-decks-fallback-name'))tile.createSpan({cls:'miau-decks-fallback-name',text:row.name});}}
         };
-        const reset=picker.createEl('button',{text:'Usar arte original',attr:{type:'button'}});reset.onclick=()=>save(null);
-        const render=()=>{
-            if(!current())return;grid.empty();nav.empty();
-            const pages=Math.max(1,Math.ceil(results.length/6));index=Math.min(index,pages-1);
-            for(const pref of results.slice(index*6,index*6+6)){
-                const b=grid.createEl('button',{cls:'miau-decks-art-option',attr:{type:'button','aria-pressed':String(row.preferredArt?.printingId===pref.printingId),'aria-label':'Selecionar arte '+pref.edition+' '+pref.collector}});
-                for(const face of pref.images)b.createEl('img',{attr:{src:face.normal,alt:face.name,loading:'lazy'}});
-                b.createSpan({text:pref.edition+' #'+pref.collector});b.onclick=()=>save(pref);
-            }
-            const prev=nav.createEl('button',{text:'Anterior'});prev.disabled=index===0;prev.onclick=()=>{index--;render();};
-            nav.createSpan({text:'Página '+(index+1)+' / '+pages});const next=nav.createEl('button',{text:'Próxima'});next.disabled=index>=pages-1;next.onclick=()=>{index++;render();};
-            if(more&&source<5){const b=nav.createEl('button',{text:'Carregar mais artes'});b.disabled=busy;b.onclick=()=>load(source+1);}
-            else if(more)nav.createSpan({text:'Limite de 5 páginas consultadas.'});
+        const save=async pref=>{
+            if(!current()||saving||this.savingArt||this.savingSuggestion||this.savingCommanders)return;
+            if(JSON.stringify(row.preferredArt??null)!==baseline){status.setText('A arte mudou. Feche e abra novamente.');return;}
+            if(pref&&pref.printingId===c.id)pref=null;
+            const old=row.preferredArt;
+            if(JSON.stringify(old??null)===JSON.stringify(pref)){modal.close();return;}
+            this.savingArt=true;saving=true;status.setText('Salvando arte…');render();
+            if(pref)row.preferredArt=pref;else delete row.preferredArt;
+            try{await this.plugin.persistDecks();}
+            catch(_){
+                if((pref&&row.preferredArt===pref)||(!pref&&row.preferredArt===undefined)){
+                    if(old===undefined)delete row.preferredArt;else row.preferredArt=old;
+                }
+                if(current())status.setText('Não foi possível salvar. A arte anterior foi mantida.');
+                return;
+            }finally{saving=false;this.savingArt=false;if(current())render();}
+            if(!closed)modal.close();repaint();
         };
-        const load=async page=>{
-            if(busy||!current())return;busy=true;status.setText('Buscando artes no Scryfall…');
-            try{const data=await this.printPage(oracle,page);if(!current())return;const seen=new Set(results.map(x=>x.printingId)),start=results.length;results.push(...data.cards.filter(x=>!seen.has(x.printingId)));source=page;more=data.more;if(page>1&&results.length>start)index=Math.floor(start/6);status.setText(results.length?'Artes disponíveis: '+results.length:'Nenhuma arte disponível.');}
-            catch(e){if(current())status.setText(e.status===429?'Limite temporário do Scryfall. Tente mais tarde.':'Não foi possível buscar artes. Arte atual mantida.');}
-            finally{busy=false;if(current())render();}
+        const load=async(page,advance=false)=>{
+            if(busy||saving||!current())return;
+            busy=true;status.setText('Buscando artes no Scryfall…');render();
+            try{
+                const data=await this.printPage(oracle,page);if(!current())return;
+                const seen=new Set(results.map(x=>x.printingId)),start=results.length;
+                for(const pref of data.cards)if(!seen.has(pref.printingId)){
+                    seen.add(pref.printingId);
+                    results.push({printingId:pref.printingId,pref,label:pref.edition+' #'+pref.collector,images:pref.images.map(f=>({name:f.name,url:f.large||f.normal}))});
+                }
+                source=page;more=data.more;loaded=true;
+                if(advance&&results.length>start)index=start;
+                status.setText(more&&source>=5?'Limite de 5 páginas consultadas.':results.length===1?'Nenhuma outra arte disponível.':'Artes disponíveis: '+results.length);
+            }catch(e){
+                if(current()){more=false;status.setText(e.status===429?'Limite temporário do Scryfall. Tente mais tarde.':'Não foi possível buscar artes. Arte atual mantida.');}
+            }finally{busy=false;if(current())render();}
         };
-        close.focus?.();load(1);
+        const move=direction=>{
+            if(!current()||saving||busy)return;
+            const target=index+direction;
+            if(target>=0&&target<results.length){index=target;render();return;}
+            if(direction>0&&!busy&&more&&source<5)return load(source+1,true);
+        };
+        modal.onOpen=()=>{
+            picker.empty();picker.addClass('miau-decks-art-picker');
+            (modal.modalEl??picker.closest('.modal'))?.addClass('miau-decks-art-shell');
+            picker.createEl('h2',{text:'Outras artes · '+c.name});
+            picker.createEl('p',{text:'Escolha apenas a imagem. Carta, edição, quantidade, funções e preços do deck permanecem os mesmos.'});
+            const carousel=picker.createDiv({cls:'miau-decks-art-carousel'});
+            previous=carousel.createEl('button',{cls:'miau-decks-art-arrow',text:'‹',attr:{type:'button','aria-label':'Arte anterior',title:'Arte anterior'}});
+            preview=carousel.createDiv({cls:'miau-decks-art-preview',attr:{'aria-label':'Prévia da arte'}});
+            next=carousel.createEl('button',{cls:'miau-decks-art-arrow',text:'›',attr:{type:'button','aria-label':'Próxima arte',title:'Próxima arte'}});
+            previous.onclick=()=>move(-1);next.onclick=()=>move(1);
+            caption=picker.createDiv({cls:'miau-decks-art-caption',attr:{'aria-live':'polite'}});
+            status=picker.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
+            const actions=picker.createDiv({cls:'miau-decks-art-actions'});
+            use=actions.createEl('button',{cls:'mod-cta',text:'Usar arte',attr:{type:'button'}});use.onclick=()=>save(results[index].pref);
+            reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});reset.onclick=()=>save(null);
+            cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}});cancel.onclick=()=>modal.close();
+            picker.onkeydown=e=>{
+                if(e.key==='Escape'&&saving){e.preventDefault();e.stopPropagation?.();return;}
+                if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight'].includes(e.key))return;
+                e.preventDefault();e.stopPropagation?.();move(e.key==='ArrowLeft'?-1:1);
+            };
+            let touch=null;
+            preview.onpointerdown=e=>{if(e.pointerType==='touch'&&e.isPrimary)touch={id:e.pointerId,x:e.clientX,y:e.clientY};};
+            preview.onpointercancel=()=>{touch=null;};
+            preview.onpointerup=e=>{if(!touch||touch.id!==e.pointerId)return;const x=e.clientX-touch.x,y=e.clientY-touch.y;touch=null;if(Math.abs(x)>=45&&Math.abs(x)>Math.abs(y)*1.3){e.preventDefault();move(x<0?1:-1);}};
+            modal.modalEl?.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+            render();cancel.focus?.();load(1);
+        };
+        modal.open();
     }
     renderPrice(root,c,provider,title){
         const box=root.createDiv({cls:'miau-decks-price'});box.createDiv({cls:'miau-decks-price-label',text:title});
