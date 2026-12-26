@@ -202,3 +202,6 @@
 .miau-decks-similar-tile{min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:3px}
 .miau-decks-role-tags.miau-decks-suggestion-tags{gap:3px;margin:3px 0 4px}
 .miau-decks-suggestion-tags span{padding:2px 5px;white-space:normal;overflow-wrap:anywhere;color:var(--text-normal);background:color-mix(in srgb,var(--interactive-accent) 13%,var(--background-secondary));border-color:color-mix(in srgb,var(--interactive-accent) 35%,var(--background-modifier-border));font-size:11px;line-height:1.25}
+
+/* 0.3.14 commander selection */
+.miau-decks-commander-editor{display:grid;gap:10px}.miau-decks-commander-editor select{width:100%;min-height:34px}.miau-decks-commander-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.miau-decks-leader-functions{display:grid;gap:3px;padding:7px;border-radius:8px;background:var(--background-secondary);overflow-wrap:anywhere}.miau-decks-leader-functions a{font-size:12px}

@@ -1,9 +1,9 @@
 {
   "name": "miau-decks",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "private": true,
   "scripts": {
-    "test": "node tests/logic.cjs && node tests/improvements.cjs"
+    "test": "node tests/logic.cjs && node tests/improvements.cjs && node tests/commanders.cjs"
   },
   "devDependencies": {
     "linkedom": "0.18.12"

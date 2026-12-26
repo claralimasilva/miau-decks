@@ -2,6 +2,13 @@
 
 **Desenvolvido por: Clara Cavalcante**
 
+## Comandantes (0.3.14)
+
+Clique com o botão direito em uma carta da lista e escolha **Definir como comandante**. Na ficha, o botão Definir comandante também permite usar em telas de toque. Escolha um ou dois comandantes compatíveis e confirme; a categoria Comandante aparece no topo da lista. Trocar ou remover a marcação devolve as cartas ao deck principal sem alterar cópias, coleção, notas ou funções. Fichas duplicadas, metadados de identidade ausentes, múltiplas cópias ou combinações não comprovadas bloqueiam a mudança. Uma reimportação sem seção Commander mantém a escolha anterior se todas as cartas selecionadas continuarem presentes com uma cópia e sem ambiguidades. Uma seção Commander explícita na nova lista prevalece.
+
+Em Melhorias, salve a seleção diretamente ou altere os comandantes existentes. As funções automáticas aparecem separadas das funções manuais. O link EDHREC vem de related_uris.edhrec do Scryfall, quando disponível; caso contrário abre EDHREC Recs para pesquisa manual. Para habilidades que punem compras de oponentes, são priorizadas sugestões de wheel e compra de oponentes por texto Oracle, sem métrica de sinergia inventada nem envio automático da lista. Cartas já presentes (inclusive comandantes, reimpressões e sideboard) continuam excluídas. Nenhuma nova consulta de preço ou API automática.
+
+
 ## Melhorias do deck (0.3.13)
 
 - Em **Análise do deck → Melhorias**, veja contagens locais de funções e escolha uma categoria. Se não houver comandante marcado, selecione explicitamente um ou dois para a análise; nada muda na lista.
