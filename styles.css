@@ -96,3 +96,18 @@
 .miau-decks-view .miau-decks-similar-grid button{padding:0;min-height:0;max-height:none;}
 @container (min-width:480px){.miau-decks-view .miau-decks-detail-top{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:12px;}.miau-decks-view .miau-decks-art{max-width:300px;}}
 @media(max-width:750px){.miau-decks-view .miau-decks-main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(120px,1fr) minmax(0,1fr);}.miau-decks-view .miau-decks-detail{max-height:none;border-top:1px solid var(--background-modifier-border);}.miau-decks-view .miau-decks-card-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,110px),1fr));gap:5px;}.miau-decks-view .miau-decks-collection-total{margin-left:0;}}
+/* 0.3.4: consistent card size and stable origin comparison */
+.miau-decks-view .miau-decks-similar-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,134px),1fr));gap:5px;}
+.miau-decks-view .miau-decks-similar-grid button.is-selected{outline:2px solid var(--interactive-accent);outline-offset:2px;}
+.miau-decks-view .miau-decks-comparison-host{display:block;min-width:0;}
+.miau-decks-view .miau-decks-comparison-host.is-comparing{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;}
+.miau-decks-view .miau-decks-compare-pane{min-width:0;border:1px solid var(--background-modifier-border);border-radius:10px;padding:9px;}
+.miau-decks-view .miau-decks-compare-label{font-weight:800;color:var(--interactive-accent);font-size:12px;margin:0 0 6px;}
+.miau-decks-view .miau-decks-compare-header{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:5px;flex-wrap:wrap;}
+.miau-decks-view .miau-decks-compare-header button{font-size:11px;min-height:24px;height:auto;padding:3px 5px;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-detail-top{grid-template-columns:minmax(0,1fr);gap:6px;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-art{max-width:180px;max-height:28vh;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-name{font-size:17px;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-oracle{font-size:12px;line-height:1.3;}
+@container (min-width:600px){.miau-decks-view .miau-decks-comparison-host.is-comparing{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;}.miau-decks-view .miau-decks-compare-pane .miau-decks-detail-top{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);}.miau-decks-view .miau-decks-compare-pane .miau-decks-art{max-width:160px;max-height:31vh;}}
+@media(max-width:750px){.miau-decks-view .miau-decks-similar-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,110px),1fr));}}

@@ -1,4 +1,4 @@
-# Miau Decks 0.3.3
+# Miau Decks 0.3.4
 
 **Desenvolvido por: Clara Cavalcante**
 
@@ -17,7 +17,7 @@ Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os coment
 - Chave ReefAPI: configure da mesma forma. Não coloque o valor no `data.json`, em links, no GitHub ou em conversas. [Documentação ReefAPI](https://reefapi.com/docs/ligamagic).
 - Clique em **Consultar** para ver o preço de uma carta; nenhuma cotação paga é disparada ao abrir um deck ou ao selecionar uma carta. A consulta LigaMagic usa quatro créditos ReefAPI; confira os termos e seu saldo antes de usar. Repetições da mesma carta/edição dentro de 30 minutos nesta janela usam cache. Chave ausente não faz consulta ao ReefAPI.
 - MYP pode ser consultado sem token. Se não for possível confirmar a edição exata, o mínimo de outras edições vem explicitamente identificado como tal. A LigaMagic só apresenta preço quando a impressão/código/número e acabamento normal correspondem. Preços são indicativos, sem frete ou garantia de estoque. A fonte MYP Cards acompanha os valores.
-- Cartas parecidas vêm do Scryfall, por tipo, identidade de cor e habilidades, não de uma análise estratégica completa. O plugin faz busca limitada e distingue falha temporária de ausência de sugestões.
+- Cartas parecidas vêm do Scryfall, por tipo, identidade de cor e habilidades, não de uma análise estratégica completa. Ao selecionar uma sugestão, a carta do deck permanece visível para comparação; a lista de sugestões não é substituída. O plugin faz busca limitada e distingue falha temporária de ausência de sugestões.
 - Em cada carta do deck, marque **Tenho a carta**, ajuste a quantidade para múltiplas cópias e escreva um comentário. O filtro **Faltam** mostra cartas ainda não completas. Os comentários/quantidades ficam no deck; nenhum pedido de compra é realizado.
 
 ## Validação
