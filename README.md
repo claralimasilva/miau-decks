@@ -87,7 +87,7 @@ Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT 
 
 ### Build reproduzível e procedência (0.3.19)
 
-O código-fonte canônico está em `src/main.js` e `src/styles.css`. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. `npm run build` gera os arquivos de distribuição `main.js` e `styles.css` diretamente a partir dessas fontes, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
+O código-fonte canônico está em `src/plugin.js` e `src/plugin-style.css`. Os nomes são distintos dos arquivos distribuídos, de modo que uma limpeza recursiva de `main.js` e `styles.css` não apague as fontes. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. `npm run build` gera os arquivos de distribuição `main.js` e `styles.css` diretamente a partir dessas fontes, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
 
 Para reproduzir e testar localmente (Node.js 22):
 
