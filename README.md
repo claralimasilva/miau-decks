@@ -1,6 +1,10 @@
-# Miau Decks 0.3.19
+# Miau Decks 0.3.20
 
 **Desenvolvido por: Clara Cavalcante**
+
+## Versão 0.3.20
+
+A edição estável do Miau Decks mantém o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
 
 ## Importação e serviços de rede (0.3.17)
 

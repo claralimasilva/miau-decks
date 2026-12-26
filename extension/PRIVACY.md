@@ -1,6 +1,6 @@
 # Política de privacidade do Miau Decks para Chrome e Brave
 
-Versão 1 · Miau Decks [BETA]. Desenvolvido por Clara Cavalcante.
+Versão 1 · Miau Decks. Desenvolvido por Clara Cavalcante.
 
 ### Dados e armazenamento local
 
@@ -18,6 +18,6 @@ As chaves opcionais ficam na memória da sessão do navegador, sem persistência
 
 Você pode exportar um JSON em Ajustes, importar uma cópia local com confirmação para substituir os dados existentes ou remover a extensão para apagar os dados mantidos por ela. Os arquivos que você exporta ficam sob seu controle e não são enviados a um servidor da extensão. Os dados permanecem no perfil até exclusão, substituição ou desinstalação. Para respeitar o limite local do navegador sem permissões de armazenamento ilimitado, o JSON dos decks tem limite de 8 MiB; uma gravação não confirmada bloqueia edições até recuperação.
 
-O uso e a transferência de dados pelo Miau Decks [BETA] obedecem à Política de Dados de Usuários da Chrome Web Store, incluindo os requisitos de Uso Limitado (Limited Use). Os dados são utilizados somente para as funções descritas nesta política, sem venda ou publicidade.
+O uso e a transferência de dados pelo Miau Decks obedecem à Política de Dados de Usuários da Chrome Web Store, incluindo os requisitos de Uso Limitado (Limited Use). Os dados são utilizados somente para as funções descritas nesta política, sem venda ou publicidade.
 
 **Contato:** [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com).

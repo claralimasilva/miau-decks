@@ -25,8 +25,8 @@ function unitEnvironment(fetch, extras = {}) {
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.name, 'Miau Decks [BETA]');
-  assert.match(manifest.description, /THIS EXTENSION IS FOR BETA TESTING/);
+  assert.equal(manifest.name, 'Miau Decks');
+  assert.equal(manifest.description, 'Gerenciador visual de decks de Magic: The Gathering.');
   assert.ok(manifest.description.length <= 132);
   assert.equal(manifest.version, JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8')).version);
   assert.deepEqual(readdirSync(extension).sort(), [
@@ -48,6 +48,7 @@ test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
     assert.equal(bytes[25], 6, 'PNG must have RGBA color type');
   }
   assert.match(read('privacy.html'), /Política de privacidade/);
+  assert.doesNotMatch(read('privacy.html'), /\[BETA\]/);
   assert.doesNotMatch(read('privacy.html'), /<script|<iframe/);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.content_scripts, undefined);
@@ -482,8 +483,8 @@ function screenshotArtwork(url) {
   ].join('');
 }
 
-async function captureBetaScreenshot(page) {
-  if (process.env.MIAU_CAPTURE_BETA_SCREENSHOT !== '1') return;
+async function captureStoreScreenshot(page) {
+  if (process.env.MIAU_CAPTURE_STORE_SCREENSHOT !== '1') return;
   const folder = path.join(__dirname, 'artifacts');
   mkdirSync(folder, { recursive: true });
   const previous = page.viewportSize();
@@ -491,7 +492,7 @@ async function captureBetaScreenshot(page) {
   try {
     await page.evaluate(() => document.fonts.ready.then(() => {}));
     await page.waitForFunction(() => document.querySelector('.miau-decks-art')?.naturalWidth > 0);
-    const screenshot = path.join(folder, 'Miau-Decks-BETA-1280x800.png');
+    const screenshot = path.join(folder, 'Miau-Decks-1280x800.png');
     await page.screenshot({ path: screenshot, type: 'png', animations: 'disabled', scale: 'css' });
     const png = readFileSync(screenshot);
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
@@ -519,7 +520,7 @@ async function intercept(context, observed, all = []) {
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/named') {
       await route.fulfill({ json: cards.find(item => item.name === url.searchParams.get('fuzzy')) });
     } else if (url.hostname === 'cards.scryfall.io') {
-      if (process.env.MIAU_CAPTURE_BETA_SCREENSHOT === '1') {
+      if (process.env.MIAU_CAPTURE_STORE_SCREENSHOT === '1') {
         await route.fulfill({ body: screenshotArtwork(url), contentType: 'image/svg+xml' });
       } else {
         await route.fulfill({ body: pixel, contentType: 'image/png' });
@@ -635,7 +636,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
       .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
     assert.equal(await decorativeIcon.textContent(), '▥');
-    await captureBetaScreenshot(page);
+    await captureStoreScreenshot(page);
     await click('Análise do deck');
     await page.getByRole('dialog').getByText('Visão geral').waitFor();
     await click('Fechar');

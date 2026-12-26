@@ -5,6 +5,12 @@ const path = require('node:path');
 const { deckSource } = require('../scripts/source.cjs');
 const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
 const output = path.join(__dirname, 'dist');
+const manifest = JSON.parse(read('manifest.json'));
+const pluginManifest = JSON.parse(read('../manifest.json'));
+if (manifest.version !== pluginManifest.version || manifest.name !== pluginManifest.name ||
+    manifest.description !== pluginManifest.description) {
+  throw new Error('Extension metadata must match the stable plugin manifest');
+}
 
 // The distribution is an allowlist, not an accumulation from earlier builds.
 fs.rmSync(output, { recursive: true, force: true });
