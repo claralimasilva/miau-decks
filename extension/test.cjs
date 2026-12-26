@@ -158,6 +158,9 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token']);
     await page.getByRole('button', { name: 'Comparar Sugestão de Teste' }).waitFor();
+    const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
+      .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
+    assert.equal(await decorativeIcon.textContent(), '▥');
     await click('Análise do deck');
     await page.getByRole('dialog').getByText('Visão geral').waitFor();
     await click('Fechar');

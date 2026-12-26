@@ -164,5 +164,9 @@ const browserHost = {
     }
   },
   Modal, Setting, Notice, Menu, requestUrl,
-  setIcon(element, icon) { element.append(icons[icon] ?? ''); },
+  setIcon(element, icon) {
+    // Hide only the decorative glyph, never the labeled control containing it.
+    const glyph = icons[icon];
+    if (glyph) element.createSpan({ text: glyph, attr: { 'aria-hidden': 'true' } });
+  },
 };
