@@ -5,8 +5,8 @@ const mem=new Map();window.localStorage={getItem:k=>mem.get(k)||null,setItem:(k,
 window.URL=URL;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
 const sandbox=vm.createContext(window);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'mock.js'),'utf8'),sandbox);
-vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.helpers={planCommanderChange,preserveImportedRows,commanderFunctions,improvementContext,rankImprovements,edhrecCommanderUrl};',sandbox);
-const {planCommanderChange,preserveImportedRows,commanderFunctions,improvementContext,rankImprovements,edhrecCommanderUrl}=window.helpers;
+vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.helpers={planCommanderChange,preserveImportedRows,commanderFunctions,improvementContext,rankImprovements,edhrecCommanderUrl,DeckAnalysisModal,deckStats};',sandbox);
+const {planCommanderChange,preserveImportedRows,commanderFunctions,improvementContext,rankImprovements,edhrecCommanderUrl,DeckAnalysisModal,deckStats}=window.helpers;
 const card=(name,extra={})=>({name,oracle_id:name,object:'card',type_line:'Legendary Creature — Cat',legalities:{commander:'legal'},games:['paper'],color_identity:['R'],oracle_text:'Draw a card.',keywords:[],cmc:3,...extra});
 const neku=card('Nekusar, the Mindrazer',{color_identity:['U','B','R'],oracle_text:"At the beginning of each player's draw step, that player draws an additional card.\nWhenever an opponent draws a card, Nekusar, the Mindrazer deals 1 damage to that player.",related_uris:{edhrec:'https://edhrec.com/commanders/nekusar-the-mindrazer'}});
 const partnerA=card('Partner A',{keywords:['Partner'],oracle_text:'Partner\nDraw a card.'});
@@ -26,8 +26,8 @@ assert.ok(planCommanderChange(rows,new Map([['nekusar, the mindrazer',neku]]),[k
 const reimport=preserveImportedRows(rows.map(r=>({name:r.name,count:1,board:'Main'})),[{...rows[0],board:'Commander'},...rows.slice(1)]);
 assert.equal(reimport[0].board,'Commander');assert.equal(reimport[0].owned,1);assert.equal(reimport[0].note,'Preserve');assert.deepEqual(Array.from(reimport[0].functions),['protect']);
 (async()=>{
-    let menuAction,menuTitle,confirmed=false;
-    window.confirm=()=>confirmed;
+    let menuAction,menuTitle;
+    window.confirm=()=>{throw Error('Native confirmation must not be used by commanders');};
     window.obs.Menu=class{addItem(fn){fn({setTitle(v){menuTitle=v;return this},setIcon(){return this},onClick(fn){menuAction=fn;return this}})}showAtMouseEvent(){}};
     const plugin=new window.exports.default();await plugin.onload();
     const view=plugin.viewFactory(),deck=plugin.getActiveDeck();deck.cards=rows;view.deck=rows;view.cache=cache;view.render();
@@ -37,18 +37,27 @@ assert.equal(reimport[0].board,'Commander');assert.equal(reimport[0].owned,1);as
     assert.equal(menuTitle,'Definir como comandante');assert.equal(rows[0].board,'Main');assert.equal(window.saved,null);
     menuAction();assert.equal(rows[0].board,'Main');
     let modal=doc.querySelector('.miau-decks-commander-editor');
-    await btn(modal,'Salvar comandante(s)').onclick();assert.equal(rows[0].board,'Main','canceled confirmation');
-    confirmed=true;await btn(modal,'Salvar comandante(s)').onclick();
+    btn(modal,'Salvar comandante(s)').onclick();assert.equal(rows[0].board,'Main','preview is not a save');
+    assert.ok(modal.querySelector('.miau-decks-commander-confirmation'));btn(modal,'Cancelar').onclick();assert.equal(rows[0].board,'Main','canceled confirmation');
+    assert.ok(btn(modal,'Salvar comandante(s)'));btn(modal,'Salvar comandante(s)').onclick();await btn(modal,'Confirmar alteração').onclick();
     assert.equal(rows[0].board,'Commander');assert.equal(window.saved.decks[0].cards[0].board,'Commander');assert.match(doc.querySelector('.miau-decks-section-title').textContent,/Comandante \(1\)/);
     assert.equal(rows[0].owned,1);assert.equal(rows[0].note,'Preserve');assert.deepEqual(rows[0].functions,['protect']);
     assert.equal(rows.length,4);assert.equal(window.requests.length,before);
     const ctx=improvementContext(rows,cache);
     const candidates=[neku,{...neku,name:'Other Nekusar'},saved,card('Wheel',{oracle_text:'Each player discards their hand, then draws seven cards.'}),card('Only you draw',{oracle_text:'Draw two cards.'}),card('Other draw',{oracle_text:'Each player draws two cards.'})];
     const ranked=rankImprovements(candidates,ctx,'strategy');assert.deepEqual(Array.from(ranked.map(r=>r.card.name)).sort(),['Other draw','Wheel']);assert.match(ranked[0].reason,/compras de oponentes/);
-    const success=await view.saveCommanderSelection(deck,[key(rows[1]),key(rows[2])]);assert.equal(success,true);assert.equal(rows[0].board,'Main');assert.equal(rows[1].board,'Commander');assert.equal(rows[2].board,'Commander');assert.equal(rows.length,4);
+    const stage=view.prepareCommanderSelection(deck,[key(rows[1]),key(rows[2])]);assert.equal(rows[0].board,'Commander');const success=await view.saveCommanderSelection(stage);assert.equal(success,true);assert.equal(rows[0].board,'Main');assert.equal(rows[1].board,'Commander');assert.equal(rows[2].board,'Commander');assert.equal(rows.length,4);assert.equal(await view.saveCommanderSelection(stage),false);
     assert.match(doc.querySelector('.miau-decks-section-title').textContent,/Comandante \(2\)/);
     const oldSave=plugin.persistDecks;plugin.persistDecks=async()=>{throw Error('write failed')};
-    assert.equal(await view.saveCommanderSelection(deck,[key(rows[0])]),false);assert.equal(rows[1].board,'Commander');assert.equal(rows[0].board,'Main');plugin.persistDecks=oldSave;
-    assert.equal(await view.saveCommanderSelection(deck,[],true),true);assert.ok(rows.every(r=>r.board==='Main'));assert.equal(rows[0].note,'Preserve');assert.equal(window.requests.length,before);
-    console.log('PASS: context menu explicit confirmation, Commander category/persistence, legal pairs and replacement/clear, rollback, duplicate and count blocks, reimport metadata, Nekusar role evidence and no deck duplicates or extra requests.');
+    assert.equal(await view.saveCommanderSelection(view.prepareCommanderSelection(deck,[key(rows[0])])),false);assert.equal(rows[1].board,'Commander');assert.equal(rows[0].board,'Main');plugin.persistDecks=oldSave;
+    const stale=view.prepareCommanderSelection(deck,[key(rows[0])]);rows[0].note='Changed';assert.equal(await view.saveCommanderSelection(stale),false);assert.equal(rows[0].board,'Main');rows[0].note='Preserve';
+    assert.equal(await view.saveCommanderSelection(view.prepareCommanderSelection(deck,[],true)),true);assert.ok(rows.every(r=>r.board==='Main'));assert.equal(rows[0].note,'Preserve');assert.equal(window.requests.length,before);
+    // The accessible card-detail button works when Obsidian Menu is unavailable.
+    window.obs.Menu=undefined;const face=doc.createElement('div');view.renderCardFace(face,neku,rows[0]);btn(face,'Definir comandante').onclick();
+    const fallback=doc.querySelector('.miau-decks-commander-editor');btn(fallback,'Salvar comandante(s)').onclick();btn(fallback,'Cancelar').onclick();assert.equal(rows[0].board,'Main');btn(fallback,'Cancelar').onclick();assert.equal(window.requests.length,before);
+    const analysis=new DeckAnalysisModal({},()=>deckStats(rows,cache),()=>null,()=>{},()=>({rows,cache,request:()=>{throw Error('Unexpected request');},results:new Map(),prepareCommanders:keys=>view.prepareCommanderSelection(deck,keys),saveCommanders:confirmation=>view.saveCommanderSelection(confirmation)}));
+    analysis.section='improvements';analysis.improvementSelection=[key(rows[0]),''];analysis.open();btn(analysis.contentEl,'Salvar comandante(s)').onclick();assert.equal(rows[0].board,'Main');
+    btn(analysis.contentEl,'Cancelar').onclick();assert.equal(analysis.improvementSelection[0],key(rows[0]));assert.equal(rows[0].board,'Main');
+    btn(analysis.contentEl,'Salvar comandante(s)').onclick();await btn(analysis.contentEl,'Confirmar alteração').onclick();assert.equal(rows[0].board,'Commander');assert.equal(window.requests.length,before);analysis.close();
+    console.log('PASS: inline confirmation in editor and analysis, no native confirmation, fallback card button, cancel/stale/replay, Commander category/persistence, legal pairs and replacement/clear, rollback, duplicate/count blocks, reimport metadata, Nekusar and no extra requests.');
 })().catch(e=>{console.error(e);process.exitCode=1});

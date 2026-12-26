@@ -2,6 +2,11 @@
 
 **Desenvolvido por: Clara Cavalcante**
 
+## Melhorias (0.3.15)
+
+A confirmação de comandante acontece no próprio painel, com Cancelar ou Confirmar alteração, sem abrir o diálogo nativo que podia minimizar a janela do Obsidian. A aba Melhorias oferece um teto opcional em USD ou R$ estimado com cotação informada por você. Usa somente preço normal internacional já retornado pelo Scryfall, não valores das lojas brasileiras. Se o teto estiver ativo, cartas sem preço ou acima dele não entram nas sugestões. Clique na carta para ampliar a arte e ver Oracle, funções e preço indicativo dentro da análise. Carregar mais sugestões consulta uma página adicional por clique, até cinco páginas da mesma busca, sem consultas automáticas e sem duplicar cartas do deck. A paginação visual continua de seis em seis.
+
+
 ## Comandantes (0.3.14)
 
 Clique com o botão direito em uma carta da lista e escolha **Definir como comandante**. Na ficha, o botão Definir comandante também permite usar em telas de toque. Escolha um ou dois comandantes compatíveis e confirme; a categoria Comandante aparece no topo da lista. Trocar ou remover a marcação devolve as cartas ao deck principal sem alterar cópias, coleção, notas ou funções. Fichas duplicadas, metadados de identidade ausentes, múltiplas cópias ou combinações não comprovadas bloqueiam a mudança. Uma reimportação sem seção Commander mantém a escolha anterior se todas as cartas selecionadas continuarem presentes com uma cópia e sem ambiguidades. Uma seção Commander explícita na nova lista prevalece.
@@ -13,7 +18,7 @@ Em Melhorias, salve a seleção diretamente ou altere os comandantes existentes.
 
 - Em **Análise do deck → Melhorias**, veja contagens locais de funções e escolha uma categoria. Se não houver comandante marcado, selecione explicitamente um ou dois para a análise; nada muda na lista.
 - A busca usa a identidade combinada e a legalidade Commander em papel do Scryfall; exige metadados exatos de todas as cartas para excluir cartas já no deck (inclusive sideboard e outras edições). Combinações Partner, Partner with, Friends forever e Background reconhecidas; demais combinações não comprovadas ficam bloqueadas. A análise não é um validador integral do deck.
-- Um clique consulta até uma página por categoria, com cache local de 15 minutos e até 12 consultas armazenadas; a apresentação mostra até 24 alternativas, seis por página. As razões indicam funções reconhecidas no texto Oracle, não estatísticas de popularidade, uma sinergia garantida ou recomendação de compra. As contagens são pistas, não metas.
+- Cada clique consulta uma página por categoria, até cinco páginas com Carregar mais, cache local de 15 minutos e até 12 páginas armazenadas; a apresentação mostra seis alternativas por página visual. As razões indicam funções reconhecidas no texto Oracle, não estatísticas de popularidade, uma sinergia garantida ou recomendação de compra. As contagens são pistas, não metas.
 - **Copiar lista para EDHREC** copia apenas o deck principal localmente. Informe o comandante e cole a lista manualmente em [EDHREC Recs](https://edhrec.com/recs). O link do [Moxfield](https://moxfield.com/) permite comparar decks públicos. Não há envio automático, scraping, uso de ReefAPI/MYP nem novas cotações. O preço permanece nas consultas explícitas das fichas.
 - Fontes: [Scryfall](https://scryfall.com/docs/syntax), [EDHREC Recs](https://edhrec.com/recs). A aba não altera o deck e não substitui Parecidas com.
 

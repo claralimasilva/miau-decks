@@ -1,6 +1,6 @@
 {
   "name": "miau-decks",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "private": true,
   "scripts": {
     "test": "node tests/logic.cjs && node tests/improvements.cjs && node tests/commanders.cjs"
