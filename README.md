@@ -1,4 +1,4 @@
-# Miau Decks 0.3.18
+# Miau Decks 0.3.19
 
 **Desenvolvido por: Clara Cavalcante**
 
@@ -47,7 +47,7 @@ Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os coment
 
 ## Instalação / Installation
 
-Durante o beta, instale pela extensão BRAT (veja Distribuição) ou copie os três arquivos da release oficial para a pasta `.obsidian/plugins/miau-decks/`, depois ative Miau Decks nos plugins da comunidade.
+Abra Configurações → Plugins da comunidade → Navegar, procure por **Miau Decks**, instale e ative o plugin. A instalação pela loja oficial é a opção recomendada. Como alternativa, use BRAT (veja Distribuição) ou copie os três arquivos da release oficial para `.obsidian/plugins/miau-decks/` e ative Miau Decks nos plugins da comunidade.
 
 ### Atualizar a versão instalada
 
@@ -80,8 +80,34 @@ Testes estáticos e de interação com DOM simulado: 95 cartas, rolagem preserva
 
 ## Distribuição
 
-A loja oficial requer repositório público, documentação e licença além dos três assets individuais em uma GitHub Release de tag coincidente com `manifest.json`. Durante o beta, BRAT pode instalar e atualizar a partir de releases do repositório. Ainda não listado na loja oficial.
+Miau Decks está aprovado na loja oficial de plugins da comunidade. Cada nova versão segue o manifesto e oferece os três arquivos individuais na GitHub Release com tag correspondente. BRAT permanece como alternativa para instalação e atualização a partir do repositório.
 
-Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT → Add Beta Plugin, informe `claralimasilva/miau-decks` e acompanhe a versão mais recente. O GitHub Actions faz a release após os testes e não sobrescreve versões anteriores.
+Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT → Add Beta Plugin, informe `claralimasilva/miau-decks` e acompanhe a versão mais recente. O GitHub Actions faz a release após os testes, build e atestação e não sobrescreve versões anteriores.
+
+
+### Build reproduzível e procedência (0.3.19)
+
+O código-fonte canônico está em `src/main.js` e `src/styles.css`. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. `npm run build` gera os arquivos de distribuição `main.js` e `styles.css` diretamente a partir dessas fontes, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
+
+Para reproduzir e testar localmente (Node.js 22):
+
+```sh
+npm run build
+npm run build:check
+npm ci --ignore-scripts
+npm test
+```
+
+O CI de PR só tem acesso de leitura; recompõe os arquivos e confere que não diferem dos arquivos versionados. O job de release, somente na main do repositório oficial, recompõe e calcula os SHA256 dos três arquivos, gera atestação de procedência do GitHub e confere novamente os mesmos bytes antes de criar a release. Versões anteriores nunca são regravadas; uma versão já publicada é ignorada.
+
+A partir de 0.3.19, após uma release bem-sucedida, faça download dos três arquivos daquela mesma tag e verifique a atestação com o GitHub CLI (autenticação do CLI pode ser necessária):
+
+```sh
+gh attestation verify main.js -R claralimasilva/miau-decks
+gh attestation verify manifest.json -R claralimasilva/miau-decks
+gh attestation verify styles.css -R claralimasilva/miau-decks
+```
+
+A atestação identifica a origem e a integridade dos bytes produzidos; não é uma auditoria de segurança das funcionalidades do plugin. As versões anteriores à 0.3.19 não recebem atestação retroativa. [Documentação oficial de atestações do GitHub](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 
 O código original do plugin usa a licença [GPL-3.0-only](LICENSE), escolhida pela autora Clara Cavalcante. As dependências de desenvolvimento mantêm suas próprias licenças. Magic: The Gathering, nomes de cartas, textos Oracle, artes de cartas e marcas pertencem aos respectivos titulares; não são licenciados pela GPL deste plugin. Miau Decks é um projeto independente, não afiliado a Wizards of the Coast, Obsidian ou aos serviços externos citados.

@@ -2,7 +2,7 @@ name: Validate and release Obsidian plugin
 on:
   push:
     branches: [main]
-    paths: [manifest.json, main.js, styles.css, tests/**, package*.json, .github/workflows/release.yml]
+    paths: [manifest.json, main.js, styles.css, src/**, scripts/**, tests/**, package*.json, versions.json, .gitattributes, .github/workflows/release.yml]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,36 +12,66 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Rebuild from canonical source
+        run: |
+          npm run build
+          git diff --exit-code -- main.js styles.css
+          npm run build:check
       - run: node --check main.js && npm test
-      - run: node -e 'const m=require("./manifest.json");if(m.id!=="miau-decks"||!/^\d+\.\d+\.\d+$/.test(m.version)||require("./package.json").version!==m.version)process.exit(1)'
+      - run: node -e 'const m=require("./manifest.json"),p=require("./package.json"),l=require("./package-lock.json"),v=require("./versions.json");if(m.id!=="miau-decks"||!/^\d+\.\d+\.\d+$/.test(m.version)||p.version!==m.version||l.version!==m.version||l.packages[""].version!==m.version||v[m.version]!==m.minAppVersion)process.exit(1)'
   release:
     needs: validate
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'claralimasilva/miau-decks' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    concurrency:
+      group: miau-decks-release
+      cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Publish immutable release from validated commit
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check immutable version before building or attesting
+        id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
+        run: node scripts/release.cjs preflight
+      - name: Rebuild exact release files without installing dependencies
+        if: steps.preflight.outputs.create == 'true'
         run: |
-          set -euo pipefail
-          version=$(node -p 'require("./manifest.json").version')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Version $version already exists; no overwrite."
-            exit 0
-          fi
-          gh release create "$version" main.js manifest.json styles.css --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Miau Decks $version" --notes "Versão $version do Miau Decks para Obsidian. Instalação e atualização pelo BRAT."
+          npm run build
+          git diff --exit-code -- main.js styles.css
+          npm run build:check
+          sha256sum main.js manifest.json styles.css > "$RUNNER_TEMP/miau-decks.sha256"
+      - name: Attest the three exact distribution files
+        if: steps.preflight.outputs.create == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+          push-to-registry: false
+          create-storage-record: false
+      - name: Publish immutable release only after attestation
+        if: steps.preflight.outputs.create == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIAU_RELEASE_VERSION: ${{ steps.preflight.outputs.version }}
+          MIAU_RELEASE_CHECKSUMS: ${{ runner.temp }}/miau-decks.sha256
+        run: node scripts/release.cjs publish
