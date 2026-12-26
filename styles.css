@@ -142,3 +142,21 @@
 .miau-decks-curve-title{display:flex;justify-content:space-between;align-items:baseline;gap:6px;flex-wrap:wrap;}.miau-decks-curve-title button{font-size:12px;}
 .miau-decks-mana-chart{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;padding:16px 0 0;min-width:0;}.miau-decks-mana-col{min-width:0;text-align:center;}.miau-decks-mana-track{height:150px;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--background-modifier-border);position:relative;}.miau-decks-mana-stack{position:relative;max-width:36px;width:80%;display:flex;flex-direction:column-reverse;min-width:0;}.miau-decks-mana-number{position:absolute;top:-20px;left:50%;transform:translateX(-50%);font-size:12px;font-weight:700;color:var(--text-normal);}.miau-decks-mana-segment{display:flex;justify-content:center;align-items:center;overflow:hidden;min-height:0;color:#16121b;font-size:10px;font-weight:700;}.miau-decks-mana-segment[data-color=B]{color:#fff}.miau-decks-mana-label{color:var(--text-muted);font-size:12px;margin-top:5px;}.miau-decks-analysis-legend{display:flex;flex-wrap:wrap;gap:5px 10px;margin-top:12px;font-size:11px;}.miau-decks-analysis-legend>div{display:flex;align-items:center;gap:4px;}.miau-decks-color-key{display:inline-block;width:11px;height:11px;border-radius:3px;}.miau-decks-analysis-icon{display:inline-flex;margin-left:5px;}.miau-decks-analysis-icon svg{width:14px;height:14px;}
 @media(max-width:600px){.miau-decks-analysis-summary{grid-template-columns:repeat(2,minmax(0,1fr));}.miau-decks-color-row{grid-template-columns:89px minmax(32px,1fr) 59px;}.miau-decks-mana-chart{gap:3px;}}
+/* 0.3.8 prices use the whole card panel, with legible text and no nested scroll. */
+.miau-decks-view .miau-decks-quote-area{grid-column:1 / -1;min-width:0;display:flex;flex-direction:column;gap:5px;}
+.miau-decks-view .miau-decks-quote-area .miau-decks-prices{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:stretch;}
+.miau-decks-view .miau-decks-price{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:12px;box-sizing:border-box;min-height:136px;height:auto;max-height:none;overflow:visible;background:var(--background-secondary);border:1px solid var(--background-modifier-border);border-radius:12px;}
+.miau-decks-view .miau-decks-price-label,.miau-decks-view .miau-decks-price-caption,.miau-decks-view .miau-decks-price-value{max-height:none;overflow:visible;white-space:normal;overflow-wrap:anywhere;line-height:1.35;margin:0;}
+.miau-decks-view .miau-decks-price-label{font-size:13px;font-weight:700;color:var(--text-normal);}
+.miau-decks-view .miau-decks-price-value{font-size:20px;font-weight:800;color:var(--text-normal);font-variant-numeric:tabular-nums;}
+.miau-decks-view .miau-decks-price-caption{font-size:13px;color:var(--text-muted);}
+.miau-decks-view .miau-decks-price-caption:empty{display:none;}
+.miau-decks-view .miau-decks-price-cost{font-size:12px;}
+.miau-decks-view .miau-decks-price button{margin-top:auto;min-height:34px;height:auto;font-size:13px;font-weight:700;padding:5px 9px;white-space:normal;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-oracle{font-size:14px;line-height:1.4;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-name{font-size:19px;}
+.miau-decks-view .miau-decks-comparison-host.is-comparing{align-items:stretch;}
+.miau-decks-view .miau-decks-compare-pane{display:flex;flex-direction:column;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-detail-top{flex:1;align-content:start;grid-template-rows:auto 1fr;}
+.miau-decks-view .miau-decks-compare-pane .miau-decks-quote-area{align-self:end;}
+@container(max-width:350px){.miau-decks-view .miau-decks-quote-area .miau-decks-prices{grid-template-columns:minmax(0,1fr);}.miau-decks-view .miau-decks-price{min-height:124px;}}

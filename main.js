@@ -13,7 +13,7 @@ const DEFAULT_SETTINGS = {
     splitRatio: 52,
     openInNewWindow: true,
 };
-const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.7' };
+const SCRY_HEADERS = { Accept: 'application/json', 'User-Agent': 'MiauDecks/0.3.8' };
 const S = obsidian_1;
 const quoteKey=(provider,c)=>`${provider}|${c.id||[canon(c.name),canon(c.set),String(c.collector_number||'')].join('|')}`;
 function cleanQuote(entry){if(!entry||typeof entry!=='object'||!Number.isFinite(entry.at)||entry.at<0||typeof entry.value!=='string'||entry.value.length>90)return null;return {at:entry.at,value:entry.value,label:typeof entry.label==='string'?entry.label.slice(0,200):'',url:safeUrl(entry.url,['mypcards.com','www.mypcards.com'])||undefined};}
@@ -357,9 +357,9 @@ class MiauDecksView extends obsidian_1.ItemView {
             note.onclick=()=>new CardNoteModal(this.app,row,async value=>{row.note=value;await this.saveRow(row);}).open();
             if(row.note)right.createDiv({cls:'miau-decks-note-preview',text:row.note});
         }
-        const prices=right.createDiv({cls:'miau-decks-prices'});
+        const quoteArea=top.createDiv({cls:'miau-decks-quote-area'});const prices=quoteArea.createDiv({cls:'miau-decks-prices'});
         this.renderPrice(prices,c,'myp','MYP Cards');this.renderPrice(prices,c,'liga','LigaMagic');
-        const links=right.createDiv({cls:'miau-decks-links'});
+        const links=quoteArea.createDiv({cls:'miau-decks-links'});
         const sf=safeUrl(c.scryfall_uri,['scryfall.com']);if(sf)links.createEl('a',{text:'Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
         const li=`https://www.ligamagic.com.br/?view=cards/search&search=${encodeURIComponent(c.name)}`;
         links.createEl('a',{text:'LigaMagic',href:li,attr:{target:'_blank',rel:'noopener noreferrer'}});
@@ -370,10 +370,10 @@ class MiauDecksView extends obsidian_1.ItemView {
         const val=box.createDiv({cls:'miau-decks-price-value',text:'—'}), sub=box.createDiv({cls:'miau-decks-price-caption miau-decks-price-detail'}), date=box.createDiv({cls:'miau-decks-price-caption miau-decks-price-date'}), notice=box.createDiv({cls:'miau-decks-price-caption miau-decks-price-notice',attr:{'aria-live':'polite'}});
         const key=quoteKey(provider,c);
         const btn=box.createEl('button',{text:'Consultar',attr:{title:provider==='liga'?'A consulta usa 4 créditos ReefAPI':'Consulta gratuita da API MYP Cards'}});
-        const set=p=>{val.setText(p.value);sub.setText(p.label||'');if(p.url)sub.createEl('a',{text:' · Ver edição',href:p.url,attr:{target:'_blank',rel:'noopener noreferrer'}});date.setText('Consultado: '+new Date(p.at).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}));btn.setText('Atualizar');};
+        const set=p=>{val.setText(p.value);sub.setText(p.label||'');if(p.url)sub.createEl('a',{text:' · Ver edição',href:p.url,attr:{target:'_blank',rel:'noopener noreferrer'}});const when=new Date(p.at);date.setText('Consulta: '+when.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' · '+when.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));date.title=when.toLocaleString('pt-BR');btn.setText('Atualizar');};
         const last=this.plugin.priceQuotes[key];if(last)set(last);
         box.createDiv({cls:'miau-decks-price-caption miau-decks-price-cost',text:provider==='liga'?'4 créditos por consulta':'Consulta gratuita'});
-        btn.onclick=async()=>{if(provider==='liga'&&!this.plugin.getSecret('reef')){notice.setText('Configure a chave ReefAPI.');return;}btn.disabled=true;notice.setText('Consultando…');try{const p=await this.fetchPrice(provider,c,key);set(p);notice.setText('');}catch(e){const old=this.plugin.priceQuotes[key];if(old){set(old);notice.setText((e.status===429?'Limite atingido.':'Consulta indisponível.')+' Último preço mantido.');}else{val.setText('—');notice.setText(e.status===429?'Limite atingido. Tente mais tarde.':'Consulta indisponível. Tente mais tarde.');}}finally{btn.disabled=false;}};
+        btn.onclick=async()=>{if(provider==='liga'&&!this.plugin.getSecret('reef')){notice.setText('Configure a chave ReefAPI nos ajustes.');return;}btn.disabled=true;notice.setText('Consultando…');try{const p=await this.fetchPrice(provider,c,key);set(p);notice.setText('');}catch(e){const old=this.plugin.priceQuotes[key];if(old){set(old);notice.setText((e.status===429?'Limite atingido.':'Consulta indisponível.')+' Último preço mantido.');}else{val.setText('—');notice.setText(e.status===429?'Limite atingido. Tente mais tarde.':'Consulta indisponível. Tente mais tarde.');}}finally{btn.disabled=false;}};
     }
     async fetchPrice(provider,c,key){
         if(this.plugin.pendingPrices.has(key))return this.plugin.pendingPrices.get(key);
