@@ -2,15 +2,15 @@
 const DATA_KEY = 'miau-decks-data';
 const SECRET_KEY = 'miau-decks-session-keys';
 
-// Chrome 114+ storage.local normally allows 10 MiB per extension. Keep
-// a 2 MiB margin for metadata and other local records, even with unlimitedStorage.
+// Chrome 114+ storage.local has a 10 MiB quota including JSON and key bytes.
+// Keep a 2 MiB margin for key/consent metadata; session keys use a separate area.
 const SNAPSHOT_BYTE_LIMIT = 8 * 1024 * 1024;
 const MAX_DECKS = 200;
 const MAX_ROWS_PER_DECK = 2000;
 const MAX_TOTAL_ROWS = 20000;
 const MAX_DECK_CARDS = 100000;
 const DECK_FIELDS = new Set(['id', 'name', 'cards']);
-const ROW_FIELDS = new Set(['name', 'count', 'board', 'owned', 'note', 'functions']);
+const ROW_FIELDS = new Set(['name', 'count', 'board', 'owned', 'note', 'functions', 'preferredArt']);
 const hasOnlyFields = (record, fields) => isRecord(record) && Object.keys(record).every(key => fields.has(key));
 
 function validatePortableSnapshot(data) {

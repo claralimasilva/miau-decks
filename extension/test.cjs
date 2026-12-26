@@ -18,7 +18,7 @@ function unitEnvironment(fetch, extras = {}) {
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey};\n})();', context);
   return context.api;
 }
 
@@ -47,7 +47,11 @@ test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   assert.doesNotMatch(read('privacy.html'), /<script|<iframe/);
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.content_scripts, undefined);
-  assert.deepEqual(manifest.permissions, ['storage', 'unlimitedStorage']);
+  assert.deepEqual(manifest.permissions, ['storage']);
+  // Only the data and consent marker use local storage; keys use session storage.
+  const { SNAPSHOT_BYTE_LIMIT } = unitEnvironment();
+  const disclosureBytes = Buffer.byteLength('miau-decks-privacy' + JSON.stringify({ version: 1, accepted: true }));
+  assert.ok(SNAPSHOT_BYTE_LIMIT + Buffer.byteLength('miau-decks-data') + disclosureBytes < 10485760);
   assert.deepEqual(manifest.host_permissions.sort(), [
     'https://api.bcb.gov.br/*', 'https://api.reefapi.com/*', 'https://api.scryfall.com/*',
     'https://api2.moxfield.com/*', 'https://mypcards.com/*',
@@ -339,6 +343,67 @@ test('import rejects oversized, ambiguous and non-UTF-8 data before confirmation
   assert.equal(backend.writes, 3);
 });
 
+test('preferred art round-trips without changing card identity or price, malformed art is rejected', async () => {
+  const { artPreference, visualFaces, quoteKey, readBackup, validatePortableSnapshot } = unitEnvironment();
+  const id = n => 'aaaaaaaa-aaaa-aaaa-aaaa-' + String(n).padStart(12, '0');
+  const original = { object: 'card', id: id(2), oracle_id: id(1), name: 'Carta',
+    image_uris: { normal: 'https://cards.scryfall.io/normal/front/original.png' } };
+  const alternate = { object: 'card', id: id(3), oracle_id: id(1), name: 'Carta',
+    set_name: 'Edição alternativa', collector_number: '42',
+    card_faces: [
+      { name: 'Carta', image_uris: { normal: 'https://cards.scryfall.io/normal/front/preferred.png',
+        small: 'https://cards.scryfall.io/small/front/preferred.png' } },
+      { name: 'Verso', image_uris: { normal: 'https://c1.scryfall.com/normal/front/back.png' } },
+    ],
+  };
+  const preference = cloneJson(artPreference(alternate, original.oracle_id));
+  const data = diskFixture();
+  data.decks[0].cards[0] = { name: 'Carta', count: 1, owned: 1, board: 'Main',
+    note: 'Nota', functions: ['draw'], preferredArt: preference };
+  data.priceQuotes[quoteKey('myp', original)] = { at: 1, value: 'R$ 3,50' };
+  const imported = readBackup(JSON.stringify(data));
+  assert.deepEqual(cloneJson(imported.decks[0].cards[0]), data.decks[0].cards[0]);
+  assert.deepEqual(cloneJson(validatePortableSnapshot(imported)), cloneJson(imported));
+  assert.equal(visualFaces(imported.decks[0].cards[0], original).length, 2);
+  assert.equal(visualFaces(imported.decks[0].cards[0], original)[0].url, preference.images[0].normal);
+  assert.equal(visualFaces(imported.decks[0].cards[0], { ...original, oracle_id: id(9) })[0].url,
+    original.image_uris.normal);
+  assert.equal(visualFaces({ ...imported.decks[0].cards[0], name: 'Outra' }, original)[0].url,
+    original.image_uris.normal);
+  assert.equal(imported.priceQuotes[quoteKey('myp', original)].value, 'R$ 3,50');
+  assert.equal(imported.priceQuotes[quoteKey('myp', alternate)], undefined);
+  for (const corrupt of [
+    art => { art.oracleId = 'not-uuid'; },
+    art => { art.printingId = 'not-uuid'; },
+    art => { art.edition = 'a'.repeat(121); },
+    art => { art.collector = 'a'.repeat(31); },
+    art => { art.images[0].name = 'a'.repeat(201); },
+    art => { art.images[0].normal = 'https://wrong.example/a'; },
+    art => { art.images[0].small = 'https://user:pass@cards.scryfall.io/a'; },
+    art => { art.images[0].large = 'https://cards.scryfall.io:8443/a'; },
+    art => { art.images[0].normal = 'https://cards.scryfall.io/' + 'a'.repeat(2048); },
+    art => { art.images[0].unknown = 'synthetic'; },
+    art => { art.secret = 'synthetic'; },
+    art => { art.images.push(art.images[0]); },
+    art => { art.images = []; },
+  ]) {
+    const invalid = cloneJson(data);
+    corrupt(invalid.decks[0].cards[0].preferredArt);
+    assert.throws(() => readBackup(JSON.stringify(invalid)), /inválido/);
+    assert.throws(() => validatePortableSnapshot(invalid), /inválida/);
+  }
+  // The actual browser store receives and reopens the full preference.
+  const backend = storageFixture(diskFixture());
+  const { MiauDecksPlugin: StoredPlugin } = unitEnvironment(undefined, { chrome: { storage: { local: backend } } });
+  const store = new StoredPlugin();
+  await store.loadSettings();
+  await store.replaceData(imported);
+  const reopened = new StoredPlugin();
+  await reopened.loadSettings();
+  assert.deepEqual(cloneJson(reopened.decks[0].cards[0].preferredArt), preference);
+  assert.equal(reopened.priceQuotes[quoteKey('myp', original)].value, 'R$ 3,50');
+});
+
 test('transport limits destinations, credentials and redirects before connecting', async () => {
   const requests = [];
   const { requestUrl } = unitEnvironment(async (url, options) => {
@@ -358,6 +423,7 @@ test('transport limits destinations, credentials and redirects before connecting
   assert.deepEqual([...requests[0].options.headers.keys()], []);
 });
 
+const mockOracle = n => 'aaaaaaaa-aaaa-aaaa-aaaa-' + String(n).padStart(12, '0');
 const cards = [
   card('Líder de Teste', 'Legendary Creature — Cat', 1),
   card('Terreno de Teste', 'Basic Land', 2),
@@ -366,13 +432,28 @@ const cards = [
 function card(name, type, index) {
   const image = 'https://cards.scryfall.io/normal/front/test-' + index + '.png';
   return {
-    object: 'card', id: 'synthetic-' + index, oracle_id: 'oracle-' + index,
+    object: 'card', id: 'synthetic-' + index, oracle_id: mockOracle(index),
     name, type_line: type, image_uris: { small: image, normal: image, large: image },
     prices: { usd: '1.00' }, set: 'abc', collector_number: String(index), tcgplayer_id: 1000 + index,
     oracle_text: 'Flying. Draw a card.', keywords: ['Flying'], color_identity: ['R'],
     games: ['paper'], legalities: { commander: 'legal' }, cmc: 3,
   };
 }
+
+const preferredPrinting = {
+  ...cards[0], id: mockOracle(900), set_name: 'Edição de teste', collector_number: '42',
+  image_uris: undefined,
+  card_faces: [
+    { name: cards[0].name, image_uris: {
+      normal: 'https://cards.scryfall.io/normal/front/test-preferred-a.png',
+      small: 'https://cards.scryfall.io/small/front/test-preferred-a.png',
+    } },
+    { name: 'Verso de teste', image_uris: {
+      normal: 'https://cards.scryfall.io/normal/front/test-preferred-b.png',
+    } },
+  ],
+};
+const printRequests = urls => urls.filter(value => new URL(value).searchParams.get('unique') === 'prints');
 
 const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYBYAAAAASUVORK5CYII=', 'base64');
 
@@ -385,7 +466,11 @@ async function intercept(context, observed, all = []) {
       const { identifiers } = request.postDataJSON();
       await route.fulfill({ json: { data: identifiers.map(({ name }) => cards.find(item => item.name === name)) } });
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/search') {
-      await route.fulfill({ json: { data: [cards[2]], has_more: false } });
+      if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
+        await route.fulfill({ json: { data: [preferredPrinting], has_more: false } });
+      } else {
+        await route.fulfill({ json: { data: [cards[2]], has_more: false } });
+      }
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/named') {
       await route.fulfill({ json: cards.find(item => item.name === url.searchParams.get('fuzzy')) });
     } else if (url.hostname === 'cards.scryfall.io') {
@@ -422,6 +507,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await intercept(context, requests, allRequests);
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const appUrl = new URL('/app.html', worker.url()).href;
+    assert.equal(await worker.evaluate(() => chrome.storage.local.QUOTA_BYTES), 10485760);
     const fixtureData = {
       decks: [{ id: 'consent-fixture', name: 'Deck privado antes do aceite',
         cards: [{ name: cards[0].name, count: 1, board: 'Main' }] }],
@@ -469,6 +555,12 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.locator('textarea').fill('Nota que sobrevive ao navegador');
     await click('Salvar');
     await page.getByText('Nota que sobrevive ao navegador', { exact: true }).waitFor();
+    assert.equal(printRequests(allRequests).length, 0, 'no printing lookup before user opens art picker');
+    await click('Outras artes');
+    await click('Selecionar arte Edição de teste 42');
+    await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
+    assert.equal(printRequests(allRequests).length, 1);
+    await page.getByText('Preços e links da carta original, não da arte escolhida.', { exact: true }).waitFor();
     await click('Ajustes');
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
     await click('Salvar ajustes');
@@ -499,12 +591,14 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await context.close();
 
     await launch();
-    await intercept(context, requests);
+    await intercept(context, requests, allRequests);
     page = await context.newPage();
     await page.goto(appUrl);
     await page.getByText(/1\/4 na coleção/).waitFor();
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
     await page.getByText('Nota que sobrevive ao navegador', { exact: true }).waitFor();
+    await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
+    assert.equal(printRequests(allRequests).length, 1, 'restoring visual preference must not fetch prints');
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token'], 'cached price must not make another request');
     await click('Ajustes');
@@ -516,7 +610,13 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.doesNotMatch(backup, /fixture-session-token|mypSecret|reefSecret/);
     const exported = JSON.parse(backup);
     assert.ok(exported.priceQuotes['myp|synthetic-1']);
+    assert.equal(exported.priceQuotes['myp|' + preferredPrinting.id], undefined);
     assert.deepEqual(exported.decks[0].cards.map(row => row.board), ['Commander', 'Sideboard']);
+    const preferredRow = exported.decks[0].cards.find(row => row.name === cards[0].name);
+    assert.equal(preferredRow.preferredArt.printingId, preferredPrinting.id);
+    assert.equal(preferredRow.preferredArt.images.length, 2);
+    assert.equal(preferredRow.owned, 1);
+    assert.equal(preferredRow.note, 'Nota que sobrevive ao navegador');
     await click('Fechar');
     await click('Renomear');
     await page.getByRole('dialog').locator('input').fill('Título intermediário');
@@ -532,6 +632,16 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await input.setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
     await page.getByRole('option', { name: exported.decks[0].name }).waitFor({ state: 'attached' });
     await page.getByText(/1\/4 na coleção/).waitFor();
+    await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
+    await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
+    await page.getByText(/3,50/).waitFor();
+    await click('Outras artes');
+    await click('Usar arte original');
+    await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor({ state: 'detached' });
+    const saved = await page.evaluate(async () => (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(saved.decks[0].cards.find(row => row.name === 'Líder de Teste').preferredArt, undefined);
+    assert.ok(saved.priceQuotes['myp|synthetic-1']);
+    assert.deepEqual(requests, ['fixture-session-token']);
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });

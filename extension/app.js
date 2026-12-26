@@ -62,13 +62,30 @@ function portableData({ settings, decks, activeDeckId, priceQuotes, exchange }) 
 const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && !!value.trim();
 
+const ART_FIELDS = new Set(['oracleId', 'printingId', 'edition', 'collector', 'images']);
+const ART_IMAGE_FIELDS = new Set(['name', 'normal', 'small', 'large']);
+
+function validPreferredArt(art) {
+  const safeImage = value => typeof value === 'string' && value.length <= 2048 && !!artImage(value);
+  const optionalImage = value => value === '' || safeImage(value);
+  return hasOnlyFields(art, ART_FIELDS)
+    && uuid(art.oracleId) && uuid(art.printingId)
+    && typeof art.edition === 'string' && art.edition.length <= 120
+    && typeof art.collector === 'string' && art.collector.length <= 30
+    && Array.isArray(art.images) && art.images.length >= 1 && art.images.length <= 2
+    && art.images.every(face => hasOnlyFields(face, ART_IMAGE_FIELDS)
+      && typeof face.name === 'string' && face.name.length <= 200
+      && safeImage(face.normal) && optionalImage(face.small) && optionalImage(face.large));
+}
+
 function validRow(row) {
   return isRecord(row) && hasText(row.name)
     && Number.isSafeInteger(row.count) && row.count > 0
     && (row.board === undefined || ['Main', 'Commander', 'Sideboard'].includes(row.board))
     && (row.note === undefined || typeof row.note === 'string')
     && (row.owned === undefined || (Number.isSafeInteger(row.owned) && row.owned >= 0))
-    && (row.functions === undefined || (Array.isArray(row.functions) && row.functions.every(role => ROLE_KEYS.has(role))));
+    && (row.functions === undefined || (Array.isArray(row.functions) && row.functions.every(role => ROLE_KEYS.has(role))))
+    && (row.preferredArt === undefined || validPreferredArt(row.preferredArt));
 }
 
 function readBackup(text) {
@@ -90,8 +107,8 @@ function readBackup(text) {
   }
   const normalized = decks.map(({ id, name, cards }) => ({
     id, name,
-    cards: cards.map(({ name, count, board, owned, note, functions }) => ({
-      name, count, board, owned, note, functions,
+    cards: cards.map(({ name, count, board, owned, note, functions, preferredArt }) => ({
+      name, count, board, owned, note, functions, preferredArt,
     })),
   }));
   const priceQuotes = Object.create(null);

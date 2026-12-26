@@ -17,9 +17,9 @@ for (const size of [16, 32, 48, 128]) {
   const name = 'icons/icon' + size + '.png';
   fs.copyFileSync(path.join(__dirname, name), path.join(output, name));
 }
-fs.copyFileSync(path.join(__dirname, '../src/styles.css'), path.join(output, 'styles.css'));
+fs.copyFileSync(path.join(__dirname, '../src/plugin-style.css'), path.join(output, 'styles.css'));
 fs.copyFileSync(path.join(__dirname, '../LICENSE'), path.join(output, 'LICENSE'));
-const shared = deckSource(read('../src/main.js'), false);
+const shared = deckSource(read('../src/plugin.js'), false);
 fs.writeFileSync(path.join(output, 'app.js'), [
   '"use strict";\n// SPDX-License-Identifier: GPL-3.0-only',
   '// Código compartilhado do Miau Decks. Copyright Clara Cavalcante.',

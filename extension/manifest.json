@@ -20,7 +20,7 @@
     }
   },
   "background": { "service_worker": "background.js" },
-  "permissions": ["storage", "unlimitedStorage"],
+  "permissions": ["storage"],
   "host_permissions": [
     "https://api.scryfall.com/*",
     "https://api2.moxfield.com/*",

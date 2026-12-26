@@ -17,7 +17,9 @@ Depois de atualizar o código, gere o build novamente e clique em **Recarregar**
 
 O gerenciador usa a interface, o CSS, as variáveis de tipografia e a lógica do plugin. Isso inclui importação de lista ou deck público do Moxfield, comandantes, coleção, categorias, funções, comentários, artes, comparações, melhorias, estatísticas e cotações. A extensão fornece as cores clara e escura e as fontes de sistema utilizadas na ausência do tema do Obsidian.
 
-Decks, ajustes e cotações ficam no perfil local do navegador e sobrevivem a fechar e reabrir a aba ou o navegador. Em **Ajustes → Exportar backup**, o JSON usa a estrutura do `data.json` do Obsidian. Para trazer os decks do cofre, selecione uma cópia do arquivo `.obsidian/plugins/miau-decks/data.json` em **Importar backup**. O formato legado com um único deck também é aceito. A importação pede confirmação para substituir os dados locais. No sentido inverso, faça uma cópia do arquivo do cofre antes de instalar o backup com o Obsidian fechado.
+Decks, ajustes e cotações ficam no perfil local do navegador e sobrevivem a fechar e reabrir a aba ou o navegador. Em **Ajustes → Exportar backup**, o JSON usa a estrutura do `data.json` do Obsidian. Para trazer os decks do cofre, selecione uma cópia do arquivo `.obsidian/plugins/miau-decks/data.json` em **Importar backup**. O formato legado com um único deck também é aceito. A importação pede confirmação para substituir os dados locais. No sentido inverso, faça uma cópia do arquivo do cofre antes de instalar o backup com o Obsidian fechado. A arte preferida por carta também é preservada no JSON; ela é visual e não muda a impressão usada nas consultas de preço.
+
+O JSON local tem limite de 8 MiB, dentro da cota padrão de 10 MiB do Chromium, sem pedir armazenamento ilimitado. Uma gravação não confirmada bloqueia novas edições; recarregue os dados gravados ou exporte o rascunho não confirmado antes de continuar.
 
 ## Preços, permissões e diferenças do Obsidian
 
@@ -31,7 +33,7 @@ Cofre, comandos, janela destacável, seletor de segredos, temas instalados e fon
 
 No primeiro uso, o aviso de privacidade exige aceite antes de ler decks ou chaves e iniciar consultas. Se você recusar, o gerenciador não será aberto; é possível rever o aviso. A [minuta da política](PRIVACY.md) também fica no pacote em `privacy.html` e está acessível em Ajustes.
 
-O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. **Não enviar à loja ainda:** falta URL pública da política e contato público verificado, revisão das permissões e validação da versão final.
+O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). **Não enviar à loja ainda:** falta URL pública da política e validação da versão final.
 
 ## Validação e licença
 

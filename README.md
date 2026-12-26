@@ -91,7 +91,7 @@ Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT 
 
 ### Build reproduzível e procedência (0.3.19)
 
-O código-fonte canônico está em `src/main.js` e `src/styles.css`. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. A fonte JavaScript é compartilhada com a extensão, e os trechos exclusivos do Obsidian são delimitados por `// @obsidian begin` e `// @obsidian end`. `npm run build` gera `main.js` com esses trechos e copia `styles.css`, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
+O código-fonte canônico está em `src/plugin.js` e `src/plugin-style.css`. Os nomes são distintos dos arquivos distribuídos, de modo que uma limpeza recursiva de `main.js` e `styles.css` não apague as fontes. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. A fonte JavaScript é compartilhada com a extensão, e os trechos exclusivos do Obsidian são delimitados por `// @obsidian begin` e `// @obsidian end`. `npm run build` gera `main.js` com esses trechos e copia `styles.css`, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
 
 Para reproduzir e testar localmente (Node.js 22):
 
@@ -115,3 +115,6 @@ gh attestation verify styles.css -R claralimasilva/miau-decks
 A atestação identifica a origem e a integridade dos bytes produzidos; não é uma auditoria de segurança das funcionalidades do plugin. As versões anteriores à 0.3.19 não recebem atestação retroativa. [Documentação oficial de atestações do GitHub](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 
 O código original do plugin usa a licença [GPL-3.0-only](LICENSE), escolhida pela autora Clara Cavalcante. As dependências de desenvolvimento mantêm suas próprias licenças. Magic: The Gathering, nomes de cartas, textos Oracle, artes de cartas e marcas pertencem aos respectivos titulares; não são licenciados pela GPL deste plugin. Miau Decks é um projeto independente, não afiliado a Wizards of the Coast, Obsidian ou aos serviços externos citados.
+
+### Artes da carta
+Na ficha de uma carta do deck, use **Outras artes** para consultar as impressões da mesma identidade Oracle no Scryfall. A preferência é visual, por carta e deck; não altera a impressão consultada para preços, a quantidade ou as funções. As consultas são feitas somente ao abrir o seletor ou pedir mais páginas. Na escolha de uma troca, as miniaturas e a ampliação usam as imagens já conhecidas, inclusive a arte preferida.
