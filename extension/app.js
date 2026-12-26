@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-only
+const PORTABLE_SETTINGS = ['maxSimilar', 'splitRatio'];
+
+const PRIVACY_KEY = 'miau-decks-privacy';
+const PRIVACY_VERSION = 1;
+
+function privacyLink(root) {
+  return root.createEl('a', {
+    text: 'Política de privacidade',
+    href: chrome.runtime.getURL('privacy.html'),
+    attr: { target: '_blank', rel: 'noopener noreferrer' },
+  });
+}
+
+async function requestPrivacyConsent(root) {
+  // Read only the consent marker; do not hydrate decks or secrets before agreement.
+  const saved = (await chrome.storage.local.get(PRIVACY_KEY))[PRIVACY_KEY];
+  if (saved?.version === PRIVACY_VERSION && saved.accepted === true) return true;
+  root.addClass('browser-privacy');
+  root.createEl('h1', { text: 'Privacidade do Miau Decks' });
+  root.createEl('p', { text: 'Seus decks, coleção, comentários e preferências ficam neste perfil do navegador. Não há conta, sincronização remota, anúncios ou telemetria próprios.' });
+  root.createEl('p', { text: 'Para exibir cartas, artes, sugestões e importar decks públicos, consultamos Scryfall e Moxfield. Consultas de preços enviam o nome da carta ao MYP Cards ou ReefAPI (LigaMagic); sua chave, se informada, fica somente na sessão e acompanha a consulta ao serviço correspondente. A cotação de câmbio vem do Banco Central. Esses serviços recebem seus dados de consulta e dados técnicos de conexão.' });
+  root.createEl('p', { text: 'O armazenamento local não é um cofre criptografado. Não inclua informações pessoais sensíveis nos comentários ou nomes dos decks. Você pode exportar um backup sem chaves em Ajustes ou remover a extensão para apagar os dados locais.' });
+  privacyLink(root);
+  const controls = root.createDiv({ cls: 'browser-controls' });
+  const accept = controls.createEl('button', { text: 'Aceitar e abrir', cls: 'mod-cta', type: 'button' });
+  const decline = controls.createEl('button', { text: 'Agora não', type: 'button' });
+  return new Promise(resolve => {
+    accept.onclick = async () => {
+      accept.disabled = true;
+      decline.disabled = true;
+      try {
+        await chrome.storage.local.set({ [PRIVACY_KEY]: { version: PRIVACY_VERSION, accepted: true } });
+        root.empty();
+        root.removeClass('browser-privacy');
+        resolve(true);
+      } catch (error) {
+        reportError(error);
+        accept.disabled = false;
+        decline.disabled = false;
+      }
+    };
+    decline.onclick = () => {
+      root.empty();
+      root.createEl('h1', { text: 'Miau Decks ainda não foi aberto' });
+      root.createEl('p', { text: 'Nenhum deck ou chave foi carregado. Você pode rever o aviso quando quiser.' });
+      privacyLink(root);
+      root.createEl('button', { text: 'Rever aviso de privacidade', type: 'button' }).onclick = () => location.reload();
+      resolve(false);
+    };
+  });
+}
+
+
+function portableData({ settings, decks, activeDeckId, priceQuotes, exchange }) {
+  return {
+    settings: Object.fromEntries(PORTABLE_SETTINGS.filter(key => settings?.[key] != null).map(key => [key, settings[key]])),
+    decks, activeDeckId, priceQuotes, exchange,
+  };
+}
+
+const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
+const hasText = value => typeof value === 'string' && !!value.trim();
+
+const ART_FIELDS = new Set(['oracleId', 'printingId', 'edition', 'collector', 'images']);
+const ART_IMAGE_FIELDS = new Set(['name', 'normal', 'small', 'large']);
+
+function validPreferredArt(art) {
+  const safeImage = value => typeof value === 'string' && value.length <= 2048 && !!artImage(value);
+  const optionalImage = value => value === '' || safeImage(value);
+  return hasOnlyFields(art, ART_FIELDS)
+    && uuid(art.oracleId) && uuid(art.printingId)
+    && typeof art.edition === 'string' && art.edition.length <= 120
+    && typeof art.collector === 'string' && art.collector.length <= 30
+    && Array.isArray(art.images) && art.images.length >= 1 && art.images.length <= 2
+    && art.images.every(face => hasOnlyFields(face, ART_IMAGE_FIELDS)
+      && typeof face.name === 'string' && face.name.length <= 200
+      && safeImage(face.normal) && optionalImage(face.small) && optionalImage(face.large));
+}
+
+function validRow(row) {
+  return isRecord(row) && hasText(row.name)
+    && Number.isSafeInteger(row.count) && row.count > 0
+    && (row.board === undefined || ['Main', 'Commander', 'Sideboard'].includes(row.board))
+    && (row.note === undefined || typeof row.note === 'string')
+    && (row.owned === undefined || (Number.isSafeInteger(row.owned) && row.owned >= 0))
+    && (row.functions === undefined || (Array.isArray(row.functions) && row.functions.every(role => ROLE_KEYS.has(role))))
+    && (row.preferredArt === undefined || validPreferredArt(row.preferredArt));
+}
+
+function readBackup(text) {
+  if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > SNAPSHOT_BYTE_LIMIT) {
+    throw Error('Backup acima de 8 MiB');
+  }
+  const data = JSON.parse(text);
+  if (!isRecord(data)) throw Error('Formato de backup inválido');
+  const decks = data.decks ?? (Array.isArray(data.deck) ? [{ id: makeId(), name: 'Meu deck', cards: data.deck }] : null);
+  if (!Array.isArray(decks)) throw Error('Lista de decks ausente');
+  const ids = new Set();
+  for (const deck of decks) {
+    if (!hasOnlyFields(deck, DECK_FIELDS) || !hasText(deck.id) || ids.has(deck.id)
+        || !hasText(deck.name) || !Array.isArray(deck.cards)
+        || !deck.cards.every(row => hasOnlyFields(row, ROW_FIELDS) && validRow(row))) {
+      throw Error('Deck inválido');
+    }
+    ids.add(deck.id);
+  }
+  const normalized = decks.map(({ id, name, cards }) => ({
+    id, name,
+    cards: cards.map(({ name, count, board, owned, note, functions, preferredArt }) => ({
+      name, count, board, owned, note, functions, preferredArt,
+    })),
+  }));
+  const priceQuotes = Object.create(null);
+  for (const [key, value] of Object.entries(isRecord(data.priceQuotes) ? data.priceQuotes : {})) {
+    if (!/^(myp|liga)\|/.test(key) || key.length > 350) continue;
+    const quote = cleanQuote(value);
+    if (quote) priceQuotes[key] = quote;
+  }
+  const attemptedDay = data.exchange?.attemptedDay;
+  const settings = Object.fromEntries(PORTABLE_SETTINGS
+    .filter(key => Number.isFinite(data.settings?.[key]))
+    .map(key => [key, data.settings[key]]));
+  return validatePortableSnapshot(portableData({
+    settings, decks: normalized, activeDeckId: ids.has(data.activeDeckId) ? data.activeDeckId : normalized[0]?.id ?? null,
+    priceQuotes,
+    exchange: { quote: cleanPtax(data.exchange?.quote), attemptedDay: typeof attemptedDay === 'string' ? attemptedDay : '' },
+  }));
+}
+
+async function exportBackup(store) {
+  await store.saveQueue;
+  // Keep backups within the same byte budget as persisted compact JSON.
+  const file = new Blob([JSON.stringify(portableData({
+    settings: store.settings,
+    decks: store.decks,
+    activeDeckId: store.activeDeckId,
+    priceQuotes: store.priceQuotes,
+    exchange: { quote: store.exchangeQuote, attemptedDay: store.exchangeAttemptDay },
+  }))], { type: 'application/json' });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'miau-decks-backup.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function importBackup(file, store) {
+  let ownsReplacement = false;
+  let replacementCommitted = false;
+  try {
+    if (!store.storageLoaded || store.storageFailed || store.replacing) return;
+    if (file.size > SNAPSHOT_BYTE_LIMIT) throw Error('Backup acima de 8 MiB');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+    const data = readBackup(text);
+    if (!store.storageLoaded || store.storageFailed || store.replacing) return;
+    if (!window.confirm('Substituir todos os decks, ajustes e cotações locais pelo conteúdo do backup?')) return;
+    store.replacing = true;
+    ownsReplacement = true;
+    await store.saveQueue;
+    await store.replaceData(data);
+    replacementCommitted = true;
+    location.reload();
+  } catch (error) {
+    if (ownsReplacement && !replacementCommitted) store.replacing = false;
+    if (replacementCommitted) store.failStorage();
+    console.error('Miau Decks', error);
+    if (!store.storageFailed) new Notice('Não foi possível importar o backup. Os dados locais foram preservados.');
+  }
+}
+
+class BrowserSettings extends Modal {
+  constructor(store) {
+    super(store.app);
+    this.store = store;
+  }
+  onOpen() {
+    const root = this.contentEl;
+    root.createEl('h2', { text: 'Ajustes do Miau Decks' });
+    root.createEl('p', { text: 'As chaves ficam nesta sessão do navegador. Preços são consultados ao clicar em Consultar ou Atualizar.' });
+    privacyLink(root);
+    const inputs = {};
+    for (const [provider, title] of [
+      ['myp', 'Token MYP Cards (opcional)'],
+      ['reef', 'Chave ReefAPI para LigaMagic (4 créditos por consulta)'],
+    ]) {
+      const label = root.createEl('label', { cls: 'browser-field', text: title });
+      inputs[provider] = label.createEl('input', {
+        type: 'password', value: this.store.getSecret(provider),
+        attr: { autocomplete: 'off', spellcheck: 'false' },
+      });
+    }
+    const label = root.createEl('label', { cls: 'browser-field', text: 'Quantidade de cartas parecidas' });
+    const max = label.createEl('input', {
+      type: 'number', value: this.store.settings.maxSimilar, attr: { min: 3, max: 12, step: 1, required: '' },
+    });
+    new Setting(root).addButton(button => button.setButtonText('Salvar ajustes').setCta().onClick(async () => {
+      if (!max.reportValidity()) return;
+      const keys = { myp: inputs.myp.value.trim(), reef: inputs.reef.value.trim() };
+      await chrome.storage.session.set({ [SECRET_KEY]: keys });
+      this.store.sessionSecrets = keys;
+      this.store.secretEpoch++;
+      this.store.settings.maxSimilar = max.valueAsNumber;
+      await this.store.saveSettings();
+      this.close();
+    }));
+    root.createEl('h3', { text: 'Backup de decks' });
+    root.createEl('p', { text: 'Exporte um JSON compatível com o data.json do plugin ou importe uma cópia desse arquivo.' });
+    const file = root.createEl('input', { type: 'file', attr: { accept: '.json,application/json', hidden: '' } });
+    file.onchange = async () => {
+      const [selected] = file.files;
+      file.value = '';
+      if (selected) await importBackup(selected, this.store);
+    };
+    new Setting(root)
+      .addButton(button => button.setButtonText('Exportar backup').onClick(() => exportBackup(this.store)))
+      .addButton(button => button.setButtonText('Importar backup').onClick(() => file.click()));
+  }
+}
+
+class BrowserDecksView extends MiauDecksView {
+  render(options) {
+    super.render(options);
+    const toolbar = this.contentEl.querySelector('.miau-decks-toolbar');
+    toolbar.createEl('button', { text: 'Ajustes' }).onclick = () => new BrowserSettings(this.plugin).open();
+  }
+}
+
+async function start() {
+  const root = document.querySelector('#root');
+  // A duplicated tab must never write an older snapshot over the editor.
+  await navigator.locks.request('miau-decks-editor', { ifAvailable: true }, async lock => {
+    if (!lock) {
+      root.addClass('browser-blocked');
+      root.createEl('p', { text: 'Miau Decks já está aberto em outra aba.' });
+      root.createEl('button', { text: 'Tentar novamente' }).onclick = () => location.reload();
+      return;
+    }
+    if (!await requestPrivacyConsent(root)) return;
+    const store = new MiauDecksPlugin();
+    await store.loadSettings();
+    store.sessionSecrets = (await chrome.storage.session.get(SECRET_KEY))[SECRET_KEY] ?? {};
+    const view = new BrowserDecksView({ root, app: store.app }, store);
+    await view.onOpen();
+    // Closing or reloading the page releases the Web Lock.
+    await new Promise(() => {});
+  });
+}
+
+window.addEventListener('unhandledrejection', event => reportError(event.reason));
+start().catch(reportError);

@@ -1,6 +1,10 @@
-# Miau Decks 0.3.19
+# Miau Decks 0.3.20
 
 **Desenvolvido por: Clara Cavalcante**
+
+## Versão 0.3.20
+
+A edição estável do Miau Decks mantém o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
 
 ## Importação e serviços de rede (0.3.17)
 
@@ -45,6 +49,10 @@ Em Melhorias, salve a seleção diretamente ou altere os comandantes existentes.
 
 Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os comentários e as quantidades que você tem ficam no `data.json` do plugin, no seu cofre.
 
+## Chrome e Brave
+
+A versão Manifest V3 tem instalação local e backup JSON compatível com o plugin. Veja as [instruções da extensão](extension/README.md).
+
 ## Instalação / Installation
 
 Abra Configurações → Plugins da comunidade → Navegar, procure por **Miau Decks**, instale e ative o plugin. A instalação pela loja oficial é a opção recomendada. Como alternativa, use BRAT (veja Distribuição) ou copie os três arquivos da release oficial para `.obsidian/plugins/miau-decks/` e ative Miau Decks nos plugins da comunidade.
@@ -66,7 +74,7 @@ Abra Miau Decks pelo comando **Abrir Miau Decks**. Clique em **Importar deck** p
 
 - Token MYP Cards (opcional): no Obsidian 1.11.4 ou mais novo, use o seletor de segredos para criar ou escolher um segredo com o token. Em versões anteriores, o campo de senha guarda somente durante a sessão. [Acesso à API](https://mypcards.com/acesso-api).
 - Chave ReefAPI: configure da mesma forma. Não coloque o valor no `data.json`, em links, no GitHub ou em conversas. [Documentação ReefAPI](https://reefapi.com/docs/ligamagic).
-- Clique em **Consultar** para ver o preço de uma carta; nenhuma cotação paga é disparada ao abrir um deck ou ao selecionar uma carta. A consulta LigaMagic usa quatro créditos ReefAPI; confira os termos e seu saldo antes de usar. Os dois quadros de cotação ocupam a largura da ficha, com fontes maiores, mesma altura mínima e sem barras de rolagem internas. O resultado e a data ficam no cofre, mesmo após fechar o Obsidian. Só Atualizar dispara outra consulta, e uma falha preserva o último valor. Chave ausente não faz consulta ao ReefAPI.
+- Clique em **Consultar** para ver o preço de uma carta; nenhuma cotação paga é disparada ao abrir um deck ou ao selecionar uma carta. A consulta LigaMagic usa quatro créditos ReefAPI; confira os termos e seu saldo antes de usar. Os dois cartões compactos de cotação ficam abaixo das informações da carta, lado a lado quando houver espaço e empilhados em telas estreitas, sem barras de rolagem internas. O resultado e a data ficam no cofre, mesmo após fechar o Obsidian. Só Atualizar dispara outra consulta, e uma falha preserva o último valor. Chave ausente não faz consulta ao ReefAPI.
 - MYP pode ser consultado sem token. Se não for possível confirmar a edição exata, o mínimo de outras edições vem explicitamente identificado como tal. A LigaMagic só apresenta preço quando a impressão/código/número e acabamento normal correspondem. Preços são indicativos, sem frete ou garantia de estoque. A fonte MYP Cards acompanha os valores.
 - Cartas parecidas vêm do Scryfall, por tipo, identidade de cor e habilidades, não de uma análise estratégica completa. Ao selecionar uma sugestão, a carta do deck permanece visível para comparação; a lista de sugestões não é substituída. Arraste a divisória para dar mais espaço à ficha; duplo clique restaura o tamanho padrão. Clique na imagem para ver a carta ampliada. O plugin faz busca limitada e distingue falha temporária de ausência de sugestões.
 - Em cada carta do deck, marque **Tenho a carta**, ajuste a quantidade para múltiplas cópias e escreva um comentário. O filtro **Faltam** mostra cartas ainda não completas. Os comentários/quantidades ficam no deck; nenhum pedido de compra é realizado.
@@ -87,7 +95,7 @@ Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT 
 
 ### Build reproduzível e procedência (0.3.19)
 
-O código-fonte canônico está em `src/main.js` e `src/styles.css`. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. `npm run build` gera os arquivos de distribuição `main.js` e `styles.css` diretamente a partir dessas fontes, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
+O código-fonte canônico está em `src/plugin.js` e `src/plugin-style.css`. Os nomes são distintos dos arquivos distribuídos, de modo que uma limpeza recursiva de `main.js` e `styles.css` não apague as fontes. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. A fonte JavaScript é compartilhada com a extensão, e os trechos exclusivos do Obsidian são delimitados por `// @obsidian begin` e `// @obsidian end`. `npm run build` gera `main.js` com esses trechos e copia `styles.css`, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
 
 Para reproduzir e testar localmente (Node.js 22):
 
@@ -111,3 +119,6 @@ gh attestation verify styles.css -R claralimasilva/miau-decks
 A atestação identifica a origem e a integridade dos bytes produzidos; não é uma auditoria de segurança das funcionalidades do plugin. As versões anteriores à 0.3.19 não recebem atestação retroativa. [Documentação oficial de atestações do GitHub](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 
 O código original do plugin usa a licença [GPL-3.0-only](LICENSE), escolhida pela autora Clara Cavalcante. As dependências de desenvolvimento mantêm suas próprias licenças. Magic: The Gathering, nomes de cartas, textos Oracle, artes de cartas e marcas pertencem aos respectivos titulares; não são licenciados pela GPL deste plugin. Miau Decks é um projeto independente, não afiliado a Wizards of the Coast, Obsidian ou aos serviços externos citados.
+
+### Artes da carta
+Na ficha de uma carta do deck, use **Outras artes** para consultar as impressões da mesma identidade Oracle no Scryfall. A preferência é visual, por carta e deck; não altera a impressão consultada para preços, a quantidade ou as funções. Use as setas laterais, o teclado ou deslize a prévia para navegar. **Usar arte** confirma somente a imagem visual, **Voltar à arte original** restaura a imagem da impressão original e **Cancelar** fecha sem modificar a preferência. As consultas de novas impressões são feitas somente ao abrir o seletor ou avançar além das artes já carregadas (até cinco páginas). Na escolha de uma troca, as miniaturas e a ampliação usam as imagens já conhecidas, inclusive a arte preferida.

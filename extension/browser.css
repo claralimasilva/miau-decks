@@ -1,0 +1,70 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+:root {
+  color-scheme: light dark;
+  --font-interface: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-text: var(--font-interface);
+  --font-monospace: ui-monospace, "Cascadia Code", "DejaVu Sans Mono", monospace;
+  --background-primary: #fff;
+  --background-primary-alt: #f7f7f7;
+  --background-secondary: #f2f2f2;
+  --background-modifier-border: #ddd;
+  --background-modifier-hover: #0000000d;
+  --text-normal: #222;
+  --text-muted: #595959;
+  --text-on-accent: #fff;
+  --interactive-accent: #7046c8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background-primary: #1e1e1e;
+    --background-primary-alt: #242424;
+    --background-secondary: #282828;
+    --background-modifier-border: #424242;
+    --background-modifier-hover: #ffffff12;
+    --text-normal: #ddd;
+    --text-muted: #aaa;
+    --interactive-accent: #a184ed;
+    --text-on-accent: #17101f;
+  }
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--background-primary); color: var(--text-normal); font: 14px/1.45 var(--font-interface); }
+button, select, textarea, input { font: inherit; color: inherit; }
+button, select, textarea, input:not([type=checkbox]) {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 5px 9px;
+}
+button:not(:disabled) { cursor: pointer; }
+button:not(:disabled):hover { background-color: var(--background-modifier-hover); }
+button:disabled { opacity: .55; }
+.miau-decks-card-tile, .miau-decks-zoom-card, .miau-decks-similar button { padding: 0; }
+a { color: var(--interactive-accent); }
+.browser-modal {
+  padding: 24px;
+  width: min(92vw, 670px);
+  max-height: 90vh;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+}
+.browser-modal::backdrop { background: #0008; }
+.browser-modal-close { position: absolute; top: 8px; right: 8px; }
+.browser-modal h2 { margin-top: 0; margin-right: 28px; }
+.browser-modal textarea { width: 100%; min-height: 9em; }
+.browser-controls { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.browser-controls .mod-cta { background: var(--interactive-accent); color: var(--text-on-accent); }
+.browser-field { display: grid; gap: 4px; margin: 12px 0; }
+.browser-field input { width: 100%; }
+.browser-menu { margin: 0; padding: 4px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 6px; }
+#status { position: fixed; bottom: 16px; right: 16px; max-width: min(85vw, 360px); pointer-events: none; }
+.browser-notice, .browser-blocked { padding: 14px; }
+.browser-notice { background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; }
+
+.browser-privacy { max-width: 720px; margin: 0 auto; padding: 24px; overflow-y: auto; line-height: 1.55; color: var(--text-normal); }
+.browser-privacy a { color: var(--text-normal); text-decoration: underline; }
+.browser-privacy .browser-controls { margin-top: 16px; }
+.browser-policy { box-sizing: border-box; height: 100vh; overflow-y: auto; }

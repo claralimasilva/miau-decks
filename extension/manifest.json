@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Miau Decks",
+  "description": "Gerenciador visual de decks de Magic: The Gathering.",
+  "version": "0.3.20",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Abrir Miau Decks",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://api.scryfall.com/*",
+    "https://api2.moxfield.com/*",
+    "https://mypcards.com/*",
+    "https://api.reefapi.com/*",
+    "https://api.bcb.gov.br/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self'; connect-src https://api.scryfall.com https://api2.moxfield.com https://mypcards.com https://api.reefapi.com https://api.bcb.gov.br; img-src https://cards.scryfall.io https://c1.scryfall.com; base-uri 'none'; form-action 'none'"
+  }
+}
