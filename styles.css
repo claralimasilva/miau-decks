@@ -181,3 +181,20 @@
 .miau-decks-rule-guide .miau-decks-analysis-panel{padding:9px 12px;font-size:13px;line-height:1.35}
 .miau-decks-rule-guide h3{font-size:14px;margin:0 0 4px}.miau-decks-rule-guide small{display:block;color:var(--text-muted);margin-top:3px}
 @media(max-width:580px){.miau-decks-rule-guide{grid-template-columns:1fr}}
+/* 0.3.12: read-only improvement recommendations, six alternatives per page */
+.miau-decks-analysis-tabs{max-width:680px;flex-wrap:wrap}
+.miau-decks-improvements-layout{display:grid;grid-template-columns:minmax(240px,.8fr) minmax(0,1.7fr);gap:12px;align-items:start}
+.miau-decks-improvements-controls{display:grid;gap:7px}
+.miau-decks-improvements-controls select,.miau-decks-improvements-controls button{max-width:100%;min-height:32px;white-space:normal}
+.miau-decks-improvements-controls p{margin:0}
+.miau-decks-improvements-controls small{display:block;color:var(--text-muted);line-height:1.35}
+.miau-decks-improvements-counts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;font-size:12px}
+.miau-decks-improvements-counts>div{padding:5px;border-radius:6px;background:var(--background-secondary);overflow-wrap:anywhere}
+.miau-decks-improvements-external{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12px}
+.miau-decks-improvements-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.miau-decks-improvements-card{min-width:0;display:flex;gap:9px;border:1px solid var(--background-modifier-border);border-radius:9px;padding:7px;align-items:flex-start}
+.miau-decks-improvements-card img{width:64px;max-width:28%;height:auto;border-radius:5px;flex-shrink:0}
+.miau-decks-improvements-card>div{min-width:0;display:flex;flex-direction:column;gap:5px;overflow-wrap:anywhere}
+.miau-decks-improvements-card small,.miau-decks-improvements-card a{font-size:12px;line-height:1.3}
+@media(max-width:900px){.miau-decks-improvements-layout{grid-template-columns:1fr}}
+@media(max-width:530px){.miau-decks-improvements-grid{grid-template-columns:1fr}}

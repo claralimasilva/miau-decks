@@ -1,6 +1,14 @@
-# Miau Decks 0.3.11
+# Miau Decks 0.3.12
 
 **Desenvolvido por: Clara Cavalcante**
+
+## Melhorias do deck (0.3.12)
+
+- Em **Análise do deck → Melhorias**, veja contagens locais de funções e escolha uma categoria. Se não houver comandante marcado, selecione explicitamente um ou dois para a análise; nada muda na lista.
+- A busca usa a identidade combinada e a legalidade Commander em papel do Scryfall; exige metadados exatos de todas as cartas para excluir cartas já no deck (inclusive sideboard e outras edições). Combinações Partner, Partner with, Friends forever e Background reconhecidas; demais combinações não comprovadas ficam bloqueadas. A análise não é um validador integral do deck.
+- Um clique consulta até uma página por categoria, com cache local de 15 minutos e até 12 consultas armazenadas; a apresentação mostra até 24 alternativas, seis por página. As razões indicam funções reconhecidas no texto Oracle, não estatísticas de popularidade, uma sinergia garantida ou recomendação de compra. As contagens são pistas, não metas.
+- **Copiar lista para EDHREC** copia apenas o deck principal localmente. Informe o comandante e cole a lista manualmente em [EDHREC Recs](https://edhrec.com/recs). O link do [Moxfield](https://moxfield.com/) permite comparar decks públicos. Não há envio automático, scraping, uso de ReefAPI/MYP nem novas cotações. O preço permanece nas consultas explícitas das fichas.
+- Fontes: [Scryfall](https://scryfall.com/docs/syntax), [EDHREC Recs](https://edhrec.com/recs). A aba não altera o deck e não substitui Parecidas com.
 
 Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os comentários e as quantidades que você tem ficam no `data.json` do plugin, no seu cofre.
 
