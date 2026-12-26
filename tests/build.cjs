@@ -1,0 +1,31 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const root = path.resolve(__dirname, '..');
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'miau-build-test-'));
+try {
+  fs.mkdirSync(path.join(work, 'src'));
+  fs.mkdirSync(path.join(work, 'scripts'));
+  fs.copyFileSync(path.join(root, 'scripts', 'build.cjs'), path.join(work, 'scripts', 'build.cjs'));
+  const files = ['main.js', 'styles.css'];
+  for (const file of files) fs.copyFileSync(path.join(root, 'src', file), path.join(work, 'src', file));
+  const build = (...args) => spawnSync(process.execPath, [path.join(work, 'scripts', 'build.cjs'), ...args], { cwd: os.tmpdir(), encoding: 'utf8' });
+  assert.notEqual(build('--check').status, 0, 'missing artifacts must fail the check');
+  assert.equal(build().status, 0);
+  for (const name of files) assert.deepEqual(fs.readFileSync(path.join(work, name)), fs.readFileSync(path.join(root, name)));
+  const original = fs.readFileSync(path.join(work, 'main.js'));
+  fs.appendFileSync(path.join(work, 'main.js'), '\n// stale artifact\n');
+  assert.notEqual(build('--check').status, 0, 'stale output must fail');
+  assert.equal(build().status, 0);assert.deepEqual(fs.readFileSync(path.join(work, 'main.js')), original);
+  fs.appendFileSync(path.join(work, 'src', 'main.js'), '\n// synthetic source change\n');
+  assert.notEqual(build('--check').status, 0, 'source edit must affect generated artifact');
+  assert.equal(build().status, 0);
+  assert.notDeepEqual(fs.readFileSync(path.join(work, 'main.js')), original);
+  assert.deepEqual(fs.readFileSync(path.join(work, 'main.js')), fs.readFileSync(path.join(work, 'src', 'main.js')));
+  assert.equal(build('--check').status, 0);
+  for (const name of files) assert.deepEqual(fs.readFileSync(path.join(root, name)), fs.readFileSync(path.join(root, 'src', name)));
+  console.log('PASS: clean build generates both files; exact bytes, idempotent rebuild, stale/missing detection and real source dependency.');
+} finally { fs.rmSync(work, { recursive: true, force: true }); }
