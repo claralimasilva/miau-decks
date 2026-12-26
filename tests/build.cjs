@@ -4,12 +4,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { deckSource } = require('../scripts/source.cjs');
 const root = path.resolve(__dirname, '..');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'miau-build-test-'));
 try {
   fs.mkdirSync(path.join(work, 'src'));
   fs.mkdirSync(path.join(work, 'scripts'));
   fs.copyFileSync(path.join(root, 'scripts', 'build.cjs'), path.join(work, 'scripts', 'build.cjs'));
+  fs.copyFileSync(path.join(root, 'scripts', 'source.cjs'), path.join(work, 'scripts', 'source.cjs'));
   const files = ['main.js', 'styles.css'];
   for (const file of files) fs.copyFileSync(path.join(root, 'src', file), path.join(work, 'src', file));
   const build = (...args) => spawnSync(process.execPath, [path.join(work, 'scripts', 'build.cjs'), ...args], { cwd: os.tmpdir(), encoding: 'utf8' });
@@ -24,8 +26,9 @@ try {
   assert.notEqual(build('--check').status, 0, 'source edit must affect generated artifact');
   assert.equal(build().status, 0);
   assert.notDeepEqual(fs.readFileSync(path.join(work, 'main.js')), original);
-  assert.deepEqual(fs.readFileSync(path.join(work, 'main.js')), fs.readFileSync(path.join(work, 'src', 'main.js')));
+  assert.deepEqual(fs.readFileSync(path.join(work, 'main.js')), Buffer.from(deckSource(fs.readFileSync(path.join(work, 'src', 'main.js'), 'utf8'), true)));
   assert.equal(build('--check').status, 0);
-  for (const name of files) assert.deepEqual(fs.readFileSync(path.join(root, name)), fs.readFileSync(path.join(root, 'src', name)));
+  assert.deepEqual(fs.readFileSync(path.join(root, 'main.js')), Buffer.from(deckSource(fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8'), true)));
+  assert.deepEqual(fs.readFileSync(path.join(root, 'styles.css')), fs.readFileSync(path.join(root, 'src', 'styles.css')));
   console.log('PASS: clean build generates both files; exact bytes, idempotent rebuild, stale/missing detection and real source dependency.');
 } finally { fs.rmSync(work, { recursive: true, force: true }); }

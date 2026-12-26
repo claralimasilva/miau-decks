@@ -1,9 +1,11 @@
+// @obsidian begin
 "use strict";
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright Clara Cavalcante. Applies to the original plugin code only.
 Object.defineProperty(exports, "__esModule", { value: true });
 // @ts-nocheck
 const obsidian_1 = require("obsidian");
+// @obsidian end
 const VIEW_TYPE = 'miau-decks-view';
 const API = 'https://api.scryfall.com';
 const PTAX_API='https://api.bcb.gov.br/dados/serie/bcdata.sgs.1/dados/ultimos/1?formato=json';
@@ -80,7 +82,9 @@ function assignedRoles(row,c){if(Array.isArray(row.functions))return sanitizeRol
 function moveRole(row,card,from,to){if(!row||isLand(card)||!ROLE_KEYS.has(to)||from===to)return null;const roles=assignedRoles(row,card);if(ROLE_KEYS.has(from)&&!roles.includes(from))return null;if(!ROLE_KEYS.has(from)&&(!['other','unknown'].includes(from)||roles.length))return null;return sanitizeRoles([...roles.filter(k=>k!==from),to]);}
 function roleStats(rows,cache){const groups=Object.fromEntries(ROLE_GROUPS.map(([k])=>[k,{count:0,cards:[]}]));let manual=0;for(const row of rows){if(row.board==='Sideboard'||!Number.isSafeInteger(row.count)||row.count<1)continue;const card=cache.get(canon(row.name));const tags=assignedRoles(row,card);const overridden=Array.isArray(row.functions);if(overridden)manual+=row.count;const actual=[...tags];if(isLand(card))actual.push('land');else if(!actual.length)actual.push(!card&&!overridden?'unknown':'other');for(const k of new Set(actual)){groups[k].count+=row.count;groups[k].cards.push({name:row.name,key:rowKey(row),count:row.count,manual:overridden});}}return {groups,manual};}
 function deckStats(rows,cache){const colors=Object.fromEntries(COLOR_GROUPS.map(([k])=>[k,0])),curve=Array.from({length:8},()=>({total:0,groups:{}}));let total=0,land=0,unknown=0,curveUnknown=0,manaSum=0,manaCount=0,have=0;for(const row of rows){if(row.board==='Sideboard'||!Number.isSafeInteger(row.count)||row.count<1)continue;const n=row.count,c=cache.get(canon(row.name)),group=colorGroup(c);total+=n;have+=owned(row);colors[group]+=n;if(!c){unknown+=n;continue;}if(isLand(c)){land+=n;continue;}if(typeof c.cmc!=='number'||!Number.isFinite(c.cmc)||c.cmc<0){curveUnknown+=n;continue;}const bin=Math.min(7,Math.floor(c.cmc));curve[bin].total+=n;curve[bin].groups[group]=(curve[bin].groups[group]||0)+n;manaSum+=c.cmc*n;manaCount+=n;}return {total,land,unknown,curveUnknown,have,colors,curve,manaCount,manaAvg:manaCount?manaSum/manaCount:null,roles:roleStats(rows,cache)};}
+// @obsidian begin
 function inPopout(leaf,ws){try{const box=leaf?.getContainer?.();if(S.WorkspaceWindow&&box instanceof S.WorkspaceWindow)return true;return !!box&&!!ws?.rootSplit&&box!==ws.rootSplit&&box!==ws.rootSplit.getContainer?.();}catch(_){return false;}}
+// @obsidian end
 const rowKey = r => `${r.board || 'Main'}|${canon(r.name)}`;
 const owned = r => Math.max(0, Math.min(r.count, Number.isSafeInteger(r.owned) ? r.owned : 0));
 const cardType = c => ['creature','planeswalker','battle','artifact','enchantment','instant','sorcery','land'].find(t => new RegExp(`\\b${t}\\b`, 'i').test((c.type_line || '').split('—')[0])) || '';
@@ -396,8 +400,10 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.selectedRow = null; this.comparison=null; this.selectionEpoch=0; this.similarCache=new Map(); this.improvementCache=new Map(); this.pendingCards=new Map();this.pendingPrices=new Map();this.savingCommanders=false;this.savingSuggestion=false;this.suggestionUndo=null;
         this.plugin = plugin;
     }
+// @obsidian begin
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Miau Decks'; }
+// @obsidian end
     async onOpen() { this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
     async onClose() { this.selectionEpoch++; this.contentEl.empty(); }
     render({preserveScroll=true}={}) {
@@ -430,10 +436,12 @@ class MiauDecksView extends obsidian_1.ItemView {
             const modal = new ImportModal(this.app, text => this.importText(text));
             modal.open();
         };
+// @obsidian begin
         const popout=inPopout(this.leaf,this.app.workspace);
         const popoutBtn=toolbar.createEl('button',{text:popout?'Integrar ao Obsidian':'Abrir em janela'});
         popoutBtn.title=popout?'Voltar à janela principal':'Abrir o Miau Decks em uma janela separada';
         popoutBtn.onclick=()=>popout?this.integrate():this.openPopout();
+// @obsidian end
         const analysisBtn=toolbar.createEl('button',{text:'Análise do deck'});S.setIcon?.(analysisBtn.createSpan({cls:'miau-decks-analysis-icon'}),'chart-no-axes-column');analysisBtn.onclick=()=>{const deck=this.plugin.getActiveDeck();if(!deck)return;new DeckAnalysisModal(this.app,()=>deckStats(deck.cards,this.cache),key=>{if(this.plugin.getActiveDeck()!==deck||this.deck!==deck.cards)return null;const row=deck.cards.find(r=>rowKey(r)===key);return row?{row,card:this.cache.get(canon(row.name))}:null;},async (key,value)=>{if(this.plugin.getActiveDeck()!==deck||this.deck!==deck.cards)throw Error('Deck alterado');const row=deck.cards.find(r=>rowKey(r)===key);if(!row)throw Error('Carta ausente');const previous=row.functions;if(value===null)delete row.functions;else row.functions=sanitizeRoles(value);try{await this.plugin.persistDecks();}catch(e){if(previous===undefined)delete row.functions;else row.functions=previous;throw e;}this.render();},()=>this.plugin.getActiveDeck()===deck&&this.deck===deck.cards?{rows:deck.cards,cache:this.cache,request:args=>this.scry(args),results:this.improvementCache,prepareCommanders:keys=>this.prepareCommanderSelection(deck,keys),saveCommanders:confirmation=>this.saveCommanderSelection(confirmation),openCommanders:onSaved=>this.openCommanderSelection(null,deck,onSaved),prepareAddition:(card,removeKey)=>this.prepareSuggestionAddition(deck,card,removeKey),saveAddition:confirmation=>this.saveSuggestionAddition(confirmation),canUndoSuggestion:()=>this.canUndoSuggestion(deck),undoSuggestion:()=>this.undoSuggestion(deck),exchangeStatus:()=>this.plugin.exchangeStatus(),refreshExchange:()=>this.plugin.refreshExchange()}:null).open();};
         const total=this.deck.reduce((n,r)=>n+r.count,0), have=this.deck.reduce((n,r)=>n+owned(r),0);
         toolbar.createSpan({cls:'miau-decks-collection-total',text:`${have}/${total} na coleção · ${total-have} faltam`});
@@ -577,6 +585,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.deck = next.cards;
         this.resetSelection();this.render({preserveScroll:false});await this.enrichCurrent();
     }
+// @obsidian begin
     async openPopout(){
         const workspace=this.app.workspace;if(inPopout(this.leaf,workspace))return;
         try {if(S.Platform?.isMobile||typeof workspace.moveLeafToPopout!=='function')throw Error('unavailable');workspace.moveLeafToPopout(this.leaf,{width:1200,height:800});this.render();}catch(_){new S.Notice('Janela separada disponível apenas no Obsidian desktop.');}
@@ -587,6 +596,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         let leaf;
         try{await this.plugin.saveQueue;leaf=ws.getLeaf('tab');if(!leaf||leaf===this.leaf||inPopout(leaf,ws))throw Error('main tab unavailable');await leaf.setViewState({type:VIEW_TYPE,active:true});if(!(leaf.view instanceof MiauDecksView))throw Error('view unavailable');const next=leaf.view;next.deck=this.deck;next.cache=this.cache;next.similarCache=this.similarCache;next.selected=this.selected;next.selectedRow=this.selectedRow;next.selectedName=this.selectedName;next.comparison=this.comparison;next.collectionFilter=this.collectionFilter;next.render();const list=next.contentEl.querySelector('.miau-decks-list');if(list)list.scrollTop=priorScroll;ws.revealLeaf(leaf);this.leaf.detach();}catch(_){if(leaf&&leaf!==this.leaf&&leaf.view instanceof MiauDecksView)leaf.detach?.();new S.Notice('Não foi possível integrar à janela principal. A janela atual foi preservada.');}
     }
+// @obsidian end
     renderList(root) {
         root.addClass('miau-decks-browser');
         const content = root.createDiv({ cls: 'miau-decks-category-content' });
@@ -1135,6 +1145,7 @@ class CardNoteModal extends S.Modal {
     onOpen(){const root=this.contentEl;root.empty();root.createEl('h2',{text:'Comentário · '+this.row.name});const ta=root.createEl('textarea',{cls:'miau-decks-note-editor',attr:{placeholder:'Por que escolhi esta carta, possíveis substituições…',maxlength:'4000'}});ta.value=this.row.note||'';ta.focus();new S.Setting(root).addButton(b=>b.setButtonText('Cancelar').onClick(()=>this.close())).addButton(b=>b.setButtonText('Salvar').setCta().onClick(async()=>{await this.onSave(ta.value.trim());this.close();}));}
     onClose(){this.contentEl.empty();}
 }
+// @obsidian begin
 class MiauDecksSettingTab extends obsidian_1.PluginSettingTab {
     constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
     display() {
@@ -1154,6 +1165,7 @@ class MiauDecksSettingTab extends obsidian_1.PluginSettingTab {
         new obsidian_1.Setting(root).setName('Cartas parecidas').addSlider(s => s.setLimits(3, 12, 1).setValue(this.plugin.settings.maxSimilar).setDynamicTooltip().onChange(async (v) => { this.plugin.settings.maxSimilar = v; await this.plugin.saveSettings(); }));
     }
 }
+// @obsidian end
 class MiauDecksPlugin extends obsidian_1.Plugin {
     constructor() {
         super(...arguments);
@@ -1189,6 +1201,7 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         })();
         this.exchangePending=task;task.finally(()=>{if(this.exchangePending===task)this.exchangePending=null;});return task;
     }
+// @obsidian begin
     async onload() {
         await this.loadSettings();
         this.registerView(VIEW_TYPE, leaf => new MiauDecksView(leaf, this));
@@ -1197,14 +1210,17 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         this.addCommand({ id: 'open-miau-decks-popout', name: 'Abrir Miau Decks em nova janela', callback: () => this.activateView(true) });
         this.addSettingTab(new MiauDecksSettingTab(this.app, this));
     }
+// @obsidian end
     getActiveDeck() { var _a, _b; return (_b = (_a = this.decks.find(d => d.id === this.activeDeckId)) !== null && _a !== void 0 ? _a : this.decks[0]) !== null && _b !== void 0 ? _b : null; }
     deckNameFromImport(text) { return moxfieldDeckId(text)||''; }
+// @obsidian begin
     async activateView(popout=this.settings.openInNewWindow){
         const ws=this.app.workspace,wantPopout=!!popout&&!S.Platform?.isMobile;let leaf=ws.getLeavesOfType(VIEW_TYPE)[0]||null;
         if(leaf){if(wantPopout&&!inPopout(leaf,ws)&&typeof ws.moveLeafToPopout==='function'){try{ws.moveLeafToPopout(leaf,{width:1200,height:800});leaf.view?.render?.();}catch(_){new S.Notice('Não foi possível abrir nova janela.');}}ws.revealLeaf(leaf);return;}
         if(wantPopout&&typeof ws.openPopoutLeaf==='function'){try{leaf=ws.openPopoutLeaf({width:1200,height:800});}catch(_){leaf=null;}}
         if(!leaf)leaf=ws.getLeaf('tab');await leaf.setViewState({type:VIEW_TYPE,active:true});ws.revealLeaf(leaf);
     }
+// @obsidian end
     async loadSettings() {
         var _a, _b, _c, _d, _e;
         const raw = (_a = await this.loadData()) !== null && _a !== void 0 ? _a : {};
@@ -1229,4 +1245,6 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
     } }
     async saveSettings() { await this.persistDecks(); }
 }
+// @obsidian begin
 exports.default = MiauDecksPlugin;
+// @obsidian end

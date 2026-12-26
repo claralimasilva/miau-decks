@@ -45,6 +45,10 @@ Em Melhorias, salve a seleção diretamente ou altere os comandantes existentes.
 
 Gerenciador visual de decks de Magic para Obsidian. As cartas do deck, os comentários e as quantidades que você tem ficam no `data.json` do plugin, no seu cofre.
 
+## Chrome e Brave
+
+A versão Manifest V3 tem instalação local e backup JSON compatível com o plugin. Veja as [instruções da extensão](extension/README.md).
+
 ## Instalação / Installation
 
 Abra Configurações → Plugins da comunidade → Navegar, procure por **Miau Decks**, instale e ative o plugin. A instalação pela loja oficial é a opção recomendada. Como alternativa, use BRAT (veja Distribuição) ou copie os três arquivos da release oficial para `.obsidian/plugins/miau-decks/` e ative Miau Decks nos plugins da comunidade.
@@ -87,7 +91,7 @@ Para instalar pelo BRAT, instale e ative BRAT em Plugins da comunidade; em BRAT 
 
 ### Build reproduzível e procedência (0.3.19)
 
-O código-fonte canônico está em `src/main.js` e `src/styles.css`. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. `npm run build` gera os arquivos de distribuição `main.js` e `styles.css` diretamente a partir dessas fontes, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
+O código-fonte canônico está em `src/main.js` e `src/styles.css`. Como são JavaScript e CSS simples, não há transpiler nem dependência de build. A fonte JavaScript é compartilhada com a extensão, e os trechos exclusivos do Obsidian são delimitados por `// @obsidian begin` e `// @obsidian end`. `npm run build` gera `main.js` com esses trechos e copia `styles.css`, com bytes determinísticos (inclusive entre sistemas operacionais que usam Git). Não edite os arquivos gerados diretamente. `manifest.json` é mantido como arquivo de distribuição canônico.
 
 Para reproduzir e testar localmente (Node.js 22):
 

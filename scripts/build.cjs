@@ -1,8 +1,10 @@
 'use strict';
-// Source files are plain JS/CSS: the deterministic build emits their exact
-// bytes. No compiler, dependency resolution, timestamps or network needed.
+// Source files are plain JS/CSS: the deterministic build selects the Obsidian
+// sections of the shared JavaScript and copies the stylesheet. No compiler,
+// dependency resolution, timestamps or network needed.
 const fs = require('node:fs');
 const path = require('node:path');
+const { deckSource } = require('./source.cjs');
 const root = path.resolve(__dirname, '..');
 const outputs = ['main.js', 'styles.css'];
 const args = process.argv.slice(2);
@@ -10,7 +12,8 @@ if (args.length > 1 || (args.length === 1 && args[0] !== '--check')) {
   throw new Error('Usage: node scripts/build.cjs [--check]');
 }
 for (const name of outputs) {
-  const source = fs.readFileSync(path.join(root, 'src', name));
+  const input = fs.readFileSync(path.join(root, 'src', name));
+  const source = name === 'main.js' ? Buffer.from(deckSource(input.toString('utf8'), true)) : input;
   const target = path.join(root, name);
   if (args[0] === '--check') {
     if (!fs.existsSync(target) || !fs.readFileSync(target).equals(source)) {

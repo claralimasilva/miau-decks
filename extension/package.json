@@ -1,0 +1,10 @@
+{
+  "name": "miau-decks-chromium",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "npm run build && node --test test.cjs"
+  },
+  "devDependencies": { "playwright": "1.66.1" }
+}

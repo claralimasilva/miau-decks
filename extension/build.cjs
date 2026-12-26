@@ -1,0 +1,25 @@
+'use strict';
+// SPDX-License-Identifier: GPL-3.0-only
+const fs = require('node:fs');
+const path = require('node:path');
+const { deckSource } = require('../scripts/source.cjs');
+const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
+const output = path.join(__dirname, 'dist');
+
+fs.mkdirSync(output, { recursive: true });
+for (const name of ['app.html', 'browser.css', 'background.js', 'manifest.json']) {
+  fs.copyFileSync(path.join(__dirname, name), path.join(output, name));
+}
+fs.copyFileSync(path.join(__dirname, '../src/styles.css'), path.join(output, 'styles.css'));
+fs.copyFileSync(path.join(__dirname, '../LICENSE'), path.join(output, 'LICENSE'));
+const shared = deckSource(read('../src/main.js'), false);
+fs.writeFileSync(path.join(output, 'app.js'), [
+  '"use strict";\n// SPDX-License-Identifier: GPL-3.0-only',
+  '// Código compartilhado do Miau Decks. Copyright Clara Cavalcante.',
+  '(() => {',
+  read('browser-host.js'),
+  'const obsidian_1 = browserHost;',
+  shared,
+  read('app.js'),
+  '})();\n',
+].join('\n'));
