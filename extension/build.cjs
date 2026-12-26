@@ -12,6 +12,11 @@ fs.mkdirSync(output, { recursive: true });
 for (const name of ['app.html', 'browser.css', 'background.js', 'manifest.json', 'privacy.html']) {
   fs.copyFileSync(path.join(__dirname, name), path.join(output, name));
 }
+fs.mkdirSync(path.join(output, 'icons'));
+for (const size of [16, 32, 48, 128]) {
+  const name = 'icons/icon' + size + '.png';
+  fs.copyFileSync(path.join(__dirname, name), path.join(output, name));
+}
 fs.copyFileSync(path.join(__dirname, '../src/styles.css'), path.join(output, 'styles.css'));
 fs.copyFileSync(path.join(__dirname, '../LICENSE'), path.join(output, 'LICENSE'));
 const shared = deckSource(read('../src/main.js'), false);

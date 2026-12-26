@@ -26,9 +26,23 @@ test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual(readdirSync(extension).sort(), [
-    'LICENSE', 'app.html', 'app.js', 'background.js', 'browser.css',
+    'LICENSE', 'app.html', 'app.js', 'background.js', 'browser.css', 'icons',
     'manifest.json', 'privacy.html', 'styles.css',
   ]);
+  const icons = Object.fromEntries([16, 32, 48, 128].map(size => [size, 'icons/icon' + size + '.png']));
+  assert.deepEqual(manifest.icons, icons);
+  assert.deepEqual(manifest.action.default_icon, icons);
+  assert.deepEqual(readdirSync(path.join(extension, 'icons')).sort(),
+    Object.values(icons).map(name => path.basename(name)).sort());
+  for (const [size, name] of Object.entries(icons)) {
+    const bytes = readFileSync(path.join(extension, name));
+    assert.deepEqual(bytes, readFileSync(path.join(__dirname, name)), 'icon must preserve exact source bytes');
+    assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(bytes.subarray(12, 16).toString('ascii'), 'IHDR');
+    assert.equal(bytes.readUInt32BE(16), Number(size));
+    assert.equal(bytes.readUInt32BE(20), Number(size));
+    assert.equal(bytes[25], 6, 'PNG must have RGBA color type');
+  }
   assert.match(read('privacy.html'), /Política de privacidade/);
   assert.doesNotMatch(read('privacy.html'), /<script|<iframe/);
   assert.equal(manifest.action.default_popup, undefined);

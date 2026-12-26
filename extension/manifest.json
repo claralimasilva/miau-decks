@@ -4,7 +4,21 @@
   "description": "Gerenciador visual de decks de Magic.",
   "version": "0.3.19",
   "minimum_chrome_version": "116",
-  "action": { "default_title": "Abrir Miau Decks" },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Abrir Miau Decks",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
   "background": { "service_worker": "background.js" },
   "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": [
