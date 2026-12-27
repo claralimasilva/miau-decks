@@ -14,13 +14,123 @@ function unitEnvironment(fetch, extras = {}) {
   const context = vm.createContext({
     HTMLElement: class {},
     window: { addEventListener() {} },
-    URL, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
+    URL, URLSearchParams, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible};\n})();', context);
   return context.api;
 }
+
+test('TXT roundtrip, strict attached file and eligible modal double-faced commander', async () => {
+    const api=unitEnvironment(async()=>{throw Error('unexpected network');});
+    const records=[{name:'Carta 60',count:3,board:'Main',note:'not in TXT'},{name:'Comandante',count:1,board:'Commander'},{name:'Reserva',count:2,board:'Sideboard',owned:2}];
+    const txt=api.serializeDeckTxt(records);
+    assert.equal(txt,'3 Carta 60\n\nCommander\n1 Comandante\n\nSideboard\n2 Reserva\n');
+    assert.deepEqual(JSON.parse(JSON.stringify(api.parseDeckText(txt,true))),records.map(({name,count,board})=>({name,count,board})));
+    assert.equal(api.parseDeckText('1 Sol Ring (CMM) 396',true)[0].name,'Sol Ring');
+    const fixture=(name,data)=>({name,size:data.length,arrayBuffer:async()=>data});
+    assert.equal(await api.readDeckTxt(fixture('deck.txt',Buffer.from(txt,'utf8'))),txt);
+    await assert.rejects(api.readDeckTxt(fixture('deck.json',Buffer.from(txt,'utf8'))));
+    await assert.rejects(api.readDeckTxt(fixture('deck.txt',Buffer.from([0xff,0xfe]))));
+    await assert.rejects(api.readDeckTxt(fixture('deck.txt',Buffer.from('1 Carta\nnot a card'))));
+    await assert.rejects(api.readDeckTxt(fixture('deck.txt',Buffer.from('0 Carta'))));
+    await assert.rejects(api.readDeckTxt({name:'deck.txt',size:1024*1024+1,arrayBuffer:async()=>{throw Error('must not read oversized');}}));
+    assert.throws(()=>api.serializeDeckTxt([{name:'Test (SET)',count:1,board:'Main'}]));
+    const mdfc={object:'card',id:'ab000000-0000-0000-0000-000000000098',oracle_id:'cd000000-0000-0000-0000-000000000098',name:'Frente // Verso',type_line:'Legendary Creature — Cat // Land',color_identity:['R'],games:['paper'],legalities:{commander:'legal'},card_faces:[{name:'Frente',type_line:'Legendary Creature — Cat',mana_cost:'{R}'},{name:'Verso',type_line:'Land'}]};
+    const snap=api.looseCardSnapshot(mdfc);
+    assert.equal(snap.card_faces[0].type_line,'Legendary Creature — Cat');assert.equal(snap.card_faces[0].mana_cost,'{R}');assert.equal(api.commanderEligible(snap),true);
+
+});
+
+test('provider headers use proven MYP product and user-supplied Liga card route without network', () => {
+    const api=unitEnvironment(async()=>{throw Error('unexpected price request');});
+
+    const card={name:'Carta & teste',set:'THB',tcgplayer_id:123};
+    const row={id_marca:1,name_en:card.name,edition_code:'THB',tcg_productId:123,min_price:'3.50',link:'/magic/produto/97325/carta-teste'};
+    const exact=api.quoteMyp({cards:[row]},card);
+    assert.equal(api.providerLink('myp',card,exact).href,'https://mypcards.com/magic/produto/97325/carta-teste');
+    assert.equal(api.providerLink('myp',card,exact).kind,'product');
+    assert.equal(api.providerLink('myp',{...card,tcgplayer_id:999},exact).kind,'catalog');
+    assert.equal(api.providerLink('myp',{...card,name:'Outra carta'},exact).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,{...exact,urlProof:undefined}).kind,'catalog','legacy quote no proof');
+    const other={...row,edition_code:'SLD',tcg_productId:456,min_price:'2.00',link:'https://mypcards.com/magic/produto/191185/carta-teste'};
+    const across=api.quoteMyp({cards:[other]},card);
+    assert.equal(api.providerLink('myp',card,across).href,other.link);
+    assert.match(api.providerLink('myp',card,across).action,/edição da cotação/);
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[row,{...row,min_price:'2.99'}]},card)).kind,'catalog','duplicate provider identity');
+    for(const link of ['https://mypcards.com/magic','https://mypcards.com/magic/edicao/THB','https://mypcards.com/magic/produto/97325/carta-teste?token=secret','https://mypcards.com/magic/produto/97325/carta-teste#fragment','https://mypcards.com.evil.test/magic/produto/97325/carta','https://user@mypcards.com/magic/produto/97325/carta','https://mypcards.com:8443/magic/produto/97325/carta','//mypcards.com/magic/produto/97325/carta','/magic/produto/97325/../97325/carta','/magic/produto/97325/%63arta']){
+        assert.equal(api.mypProductUrl(link),'');
+        assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,link}]},card)).kind,'catalog');
+        assert.equal(api.providerLink('myp',card,{...exact,url:link}).kind,'catalog');
+    }
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,tcg_productId:null}]},card)).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,name_en:'Outro'}]},card)).kind,'catalog');
+    const liga=api.providerLink('liga',card,exact);
+    assert.equal(new URL(liga.href).origin,'https://www.ligamagic.com.br');
+    assert.equal(new URL(liga.href).searchParams.get('view'),'cards/card');
+    assert.equal(new URL(liga.href).searchParams.get('show'),'1');
+    assert.equal(new URL(liga.href).searchParams.get('card'),card.name);
+    assert.equal(liga.kind,'card');
+    assert.equal(api.providerLink('liga',{name:'Nekusar, the Mindrazer'},null).href,'https://www.ligamagic.com.br/?view=cards/card&show=1&card=Nekusar%2C+the+Mindrazer');
+    const doubleFace='Fire // Ice & Test';
+    assert.equal(new URL(api.providerLink('liga',{name:doubleFace},null).href).searchParams.get('card'),doubleFace);
+    assert.equal(api.providerLink('liga',{name:'A\nB'},null),null);
+
+    const data=diskFixture();data.priceQuotes['myp|id']={...exact,at:1};
+    const restored=api.readBackup(JSON.stringify(data)).priceQuotes['myp|id'];
+    assert.equal(restored.value,exact.value);
+    assert.equal(api.providerLink('myp',card,restored).href,exact.url);
+    data.priceQuotes['myp|id']={...exact,at:1,urlProof:undefined};
+    assert.equal(api.providerLink('myp',card,api.readBackup(JSON.stringify(data)).priceQuotes['myp|id']).kind,'catalog');
+    data.priceQuotes['myp|id']={...exact,at:1,url:'https://mypcards.com/magic/produto/1/card?token=bad'};
+    const unsafe=api.readBackup(JSON.stringify(data)).priceQuotes['myp|id'];
+    assert.equal(unsafe.value,exact.value);
+    assert.equal(api.providerLink('myp',card,unsafe).kind,'catalog');
+});
+
+test('expanded automatic roles preserve the v1 manual enum and backup', () => {
+  const api = unitEnvironment();
+  for (const [oracle_text, expected] of [["Shadow (This creature can block or be blocked by only creatures with shadow.)",["evasion"]],["Flying, vigilance",["evasion"]],["When this creature enters, tap target creature. It doesn't untap during its controller's untap step.",["combat_control"]],["{B}: Regenerate Sample Name.",["protect"]],["Whenever a creature enters, this creature deals damage equal to that creature's power to any target.",["burn","removal"]],["Each player sacrifices a creature or planeswalker.",["removal"]],["If a card would be put into an opponent's graveyard from anywhere, instead exile it.",["gravehate"]],["Choose an exiled card an opponent owns. You may play it this turn without paying its mana cost.",["opponent_access"]],["If an ability triggers, that ability triggers an additional time.",["copy"]],["Copy target spell.",["copy"]],["You win the game.",["win"]],["{B}: This creature gets +1/+1 until end of turn.",["pump"]],["Put a +1/+1 counter on target creature.",["pump"]],["Surveil 2.",["selection"]],["Scry 1, then draw a card.",["selection","draw"]],["Whenever you scry 1, draw a card.",["draw"]],["Destroy target creature with flying.",["removal"]],["This creature can't attack.",[]],["You may play that card.",[]],["You can't win the game.",[]],["If you would win the game, draw a card instead.",["draw"]],["Each player can't cast more than one spell each turn.",[]],["Counter target spell. Draw a card.",["draw","counter"]],["Exalted (Whenever a creature you control attacks alone, that creature gets +1/+1 until end of turn.)",["pump"]],["Prowess",["pump"]],["Flying, prowess",["evasion","pump"]],["Creatures with prowess cannot block.",[]],["When a creature enters, it deals 3 damage to target creature.",["removal"]],["This deals 3 damage to any target.",["burn","removal"]],["Whenever this creature deals 3 damage to any target, draw a card.",["draw"]],["Prevent damage whenever this creature deals 3 damage to any target.",[]],["This deals 4 damage to each opponent.",["burn"]],["This deals 13 damage to each creature.",["wipe"]],["Look at the top three cards of your library. You may put one of them into your hand.",["selection"]],["Look at the top three cards of your library.",[]],["If you reveal a card, you win the game.",["win"]]]) {
+    assert.deepEqual(Array.from(api.autoRoles({ type_line: 'Creature', oracle_text })).sort(), expected.sort(), oracle_text);
+  }
+  const card = { type_line: 'Creature', oracle_text: 'Shadow' };
+  assert.deepEqual(Array.from(api.assignedRoles({}, card)), ['evasion']);
+  assert.deepEqual(Array.from(api.assignedRoles({ functions: [] }, card)), []);
+  assert.deepEqual(Array.from(api.assignedRoles({ functions: ['draw'] }, card)), ['draw']);
+  const data = diskFixture();
+  data.decks[0].cards[0].functions = [];
+  assert.deepEqual(Array.from(api.readBackup(JSON.stringify(data)).decks[0].cards[0].functions), []);
+  data.decks[0].cards[0].functions = ['win'];
+  assert.deepEqual(Array.from(api.readBackup(JSON.stringify(data)).decks[0].cards[0].functions), ['win']);
+  data.decks[0].cards[0].functions = ['evasion'];
+  assert.throws(() => api.readBackup(JSON.stringify(data)), /Deck inválido/);
+});
+
+test('explicit clipboard copy writes selected art as PNG, not URL, and rejects failure', async () => {
+  const api = unitEnvironment(async () => { throw Error('unexpected network'); });
+  const selected = 'https://cards.scryfall.io/large/front/a/b/selected.jpg';
+  const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVQYV2NgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' });
+  let calls = 0, loads = 0;
+  class Item { constructor(entries) { this.entries = entries; } }
+  const options = {
+    ClipboardItemType: Item,
+    clipboard: { write: async ([item]) => {
+      calls++;
+      assert.deepEqual(Object.keys(item.entries), ['image/png']);
+      assert.equal(await item.entries['image/png'], png);
+    } },
+    loadPng: async url => { loads++; assert.equal(url, selected); return png; },
+  };
+  await api.copyArtwork(selected, null, options);
+  assert.equal(calls, 1);
+  assert.equal(loads, 1);
+  await assert.rejects(api.copyArtwork('https://cards.scryfall.io.evil.test/a.jpg', null, options));
+  await assert.rejects(api.copyArtwork(selected, null, { ...options, ClipboardItemType: undefined }));
+  assert.equal(calls, 1);
+  assert.equal(loads, 1);
+  await assert.rejects(api.copyArtwork(selected, null, { ...options, clipboard: { write: async () => { throw Error('denied'); } } }));
+});
 
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
@@ -445,6 +555,11 @@ function card(name, type, index) {
   };
 }
 
+const looseFixtures = [
+  { ...card('Avulsa de teste A', 'Instant', 701), id: mockOracle(801) },
+  { ...card('Avulsa de teste B', 'Sorcery', 702), id: mockOracle(802) },
+];
+
 const preferredPrinting = {
   ...cards[0], id: mockOracle(900), set_name: 'Edição de teste', collector_number: '42',
   image_uris: undefined,
@@ -512,7 +627,9 @@ async function intercept(context, observed, all = []) {
       const { identifiers } = request.postDataJSON();
       await route.fulfill({ json: { data: identifiers.map(({ name }) => cards.find(item => item.name === name)) } });
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/search') {
-      if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
+      if (url.searchParams.get('q') === 'name:"Avulsa de teste"' && url.searchParams.get('unique') === 'cards') {
+        await route.fulfill({ json: { object: 'list', data: looseFixtures, has_more: false } });
+      } else if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
         await route.fulfill({ json: { data: [preferredPrinting], has_more: false } });
       } else {
         await route.fulfill({ json: { data: [cards[2]], has_more: false } });
@@ -529,7 +646,7 @@ async function intercept(context, observed, all = []) {
       observed.push((await request.allHeaders())['x-api-token']);
       await route.fulfill({ json: { cards: [{
         id_marca: 1, name_en: cards[0].name, edition_code: 'ABC',
-        tcg_productId: 1001, min_price: '3.50', min_price_condition: 'NM',
+        tcg_productId: 1001, min_price: '3.50', min_price_condition: 'NM', link: '/magic/produto/97325/carta-teste',
       }] } });
     } else {
       await route.abort();
@@ -595,9 +712,43 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       (await worker.evaluate(() => chrome.storage.local.get('miau-decks-privacy')))['miau-decks-privacy'],
       { version: 1, accepted: true },
     );
+    // The standalone catalogue is independent of deck selection and storage.
+    const beforeLoose = await page.evaluate(async () =>
+      (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const looseRequests = () => allRequests.filter(value =>
+      new URL(value).searchParams.get('q') === 'name:"Avulsa de teste"');
+    await click('Procurar cartas avulsas');
+    const loose = page.locator('dialog.miau-decks-loose-shell');
+    await loose.getByRole('heading', { name: 'Procurar cartas avulsas' }).waitFor();
+    assert.equal(looseRequests().length, 0);
+    await loose.getByLabel('Nome da carta avulsa').fill('Avulsa de teste');
+    await loose.getByLabel('Nome da carta avulsa').press('Enter');
+    await loose.getByRole('button', { name: /Avulsa de teste A/ }).waitFor();
+    assert.equal(await loose.locator('.miau-decks-loose-result').count(), 2);
+    await loose.getByRole('button', { name: /Avulsa de teste A/ }).click();
+    await loose.getByRole('heading', { name: 'Avulsa de teste A' }).waitFor();
+    assert.equal(await loose.locator('.miau-decks-price').count(), 2);
+    assert.equal(await loose.locator('.miau-decks-actions').count(), 0);
+    await loose.locator('.miau-decks-art').click({ button: 'right' });
+    const copyMenu = loose.locator('.browser-menu');
+    await copyMenu.getByRole('button', { name: 'Copiar imagem da carta' }).waitFor();
+    await page.keyboard.press('Escape');
+    await copyMenu.waitFor({ state: 'hidden' });
+    await loose.getByRole('button', { name: 'Ampliar Avulsa de teste A' }).click();
+    const zoom = page.locator('dialog').filter({ has: page.locator('.miau-decks-zoom-modal') });
+    await zoom.locator('img').waitFor();
+    assert.equal(new URL(await zoom.getByRole('link',{name:'Ver na LigaMagic · Avulsa de teste A'}).getAttribute('href')).searchParams.get('card'),'Avulsa de teste A');
+    await zoom.getByRole('button', { name: 'Copiar imagem de Avulsa de teste A' }).waitFor();
+    await zoom.getByRole('button', { name: 'Fechar', exact: true }).click();
+    await loose.getByRole('button', { name: 'Fechar busca' }).click();
+    await loose.waitFor({ state: 'hidden' });
+    assert.equal(looseRequests().length, 1);
+    assert.deepEqual(requests, [], 'standalone preview must not query prices');
+    assert.deepEqual(await page.evaluate(async () =>
+      (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']), beforeLoose);
     await click('Importar deck');
     await page.locator('textarea').fill('Commander\n1 Líder de Teste\n\nSideboard\n3 Terreno de Teste');
-    await click('Importar');
+    await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
     await page.waitForFunction(() => document.querySelector('.miau-decks-art')?.naturalWidth > 0);
     await click('Tenho a carta');
@@ -607,16 +758,29 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText('Nota que sobrevive ao navegador', { exact: true }).waitFor();
     assert.equal(printRequests(allRequests).length, 0, 'no printing lookup before user opens art picker');
     await click('Outras artes');
-    await click('Próxima arte');
-    await page.getByRole('dialog').getByText(/Edição de teste #42/).waitFor();
+    const artGrid = page.locator('dialog.miau-decks-art-shell');
+    const alternate = artGrid.getByRole('button', { name: 'Comparar Edição de teste #42' });
+    await alternate.waitFor();
+    assert.equal(await artGrid.locator('.miau-decks-art-tile').count(), 2);
+    assert.equal(await alternate.locator('img[loading=lazy]').count(), 2);
+    await alternate.click();
+    const artCompare = page.locator('dialog.miau-decks-art-compare-shell');
+    await artCompare.getByRole('heading', { name: 'Arte em uso' }).waitFor();
+    await artCompare.getByRole('heading', { name: 'Arte candidata' }).waitFor();
+    assert.equal(new URL(await artCompare.getByRole('link',{name:'Ver na LigaMagic · Líder de Teste'}).getAttribute('href')).searchParams.get('card'),'Líder de Teste');
     const preSave = await page.evaluate(async () => (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     assert.equal(preSave.decks[0].cards.find(row => row.name === 'Líder de Teste').preferredArt, undefined);
-    assert.equal(await page.locator('.miau-decks-art-preview img').count(), 2);
-    await click('Cancelar');
-    await page.getByRole('dialog').waitFor({state:'hidden'});
+    assert.equal(await artCompare.locator('.miau-decks-art-column').nth(0).locator('img').count(), 1);
+    assert.equal(await artCompare.locator('.miau-decks-art-column').nth(1).locator('img').count(), 2);
+    await artCompare.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await artCompare.waitFor({state:'hidden'});
+    await artGrid.waitFor();
+    assert.equal(await alternate.evaluate(el => document.activeElement === el), true);
+    await artGrid.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await artGrid.waitFor({state:'hidden'});
     await click('Outras artes');
-    await click('Próxima arte');
-    await click('Usar arte');
+    await alternate.click();
+    await artCompare.getByRole('button', { name: 'Usar esta arte', exact: true }).click();
     await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
     assert.equal(printRequests(allRequests).length, 1);
     await page.getByText('Preços e links da carta original, não da arte escolhida.', { exact: true }).waitFor();
@@ -625,6 +789,11 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(await compact.locator(':scope > *').count(), 2, 'no third quote tile');
     assert.ok(await compact.locator('.miau-decks-price').evaluateAll(boxes => boxes.every(box => !['auto','scroll'].includes(getComputedStyle(box).overflowY))));
     assert.deepEqual(requests, [], 'preview must not query paid prices');
+    const mypTitle=page.locator('.miau-decks-provider-link').filter({hasText:'MYP Cards'});
+    const ligaTitle=page.locator('.miau-decks-provider-link').filter({hasText:'LigaMagic'});
+    assert.equal(await mypTitle.getAttribute('href'),'https://mypcards.com/magic');
+    assert.equal(new URL(await ligaTitle.getAttribute('href')).searchParams.get('card'),'Líder de Teste');
+    assert.equal(await mypTitle.getAttribute('rel'),'noopener noreferrer');
     await click('Ajustes');
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
     await click('Salvar ajustes');
@@ -632,14 +801,75 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       .getByRole('button', { name: 'Consultar', exact: true }).click();
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token']);
+    assert.equal(await mypTitle.getAttribute('href'),'https://mypcards.com/magic/produto/97325/carta-teste');
     await page.getByRole('button', { name: 'Comparar Sugestão de Teste' }).waitFor();
     const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
       .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
     assert.equal(await decorativeIcon.textContent(), '▥');
+    const beforePresentation=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const groupNames=await page.locator('.miau-decks-section-title').allTextContents();
+    const countGrid=await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count();
+    await click('Pilha');
+    assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.miau-decks-stack-card').count(),countGrid);
+    assert.deepEqual(await page.locator('.miau-decks-section-title').allTextContents(),groupNames);
+    await page.getByLabel('Densidade da pilha').selectOption('wide');
+    assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
+    const pileCard=page.getByRole('button',{name:'Ampliar Líder de Teste',exact:true}).filter({has:page.locator('.miau-decks-stack-title')});
+    await pileCard.click({position:{x:10,y:10}});
+    const pileZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    await pileZoom.getByRole('heading',{name:'Líder de Teste'}).waitFor();
+    await pileZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await pileZoom.waitFor({state:'hidden'});
+    assert.equal(await pileCard.evaluate(el=>document.activeElement===el),true);
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforePresentation);
+    assert.deepEqual(requests,['fixture-session-token']);
+    await click('Grade');
+    assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),countGrid);
     await captureStoreScreenshot(page);
+    const beforeAnalysis = await page.evaluate(async () =>
+      (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await click('Análise do deck');
-    await page.getByRole('dialog').getByText('Visão geral').waitFor();
-    await click('Fechar');
+    const analysis = page.locator('dialog.browser-modal-explicit-dismissal');
+    await analysis.getByText('Visão geral').waitFor();
+    const closeAnalysis = analysis.getByRole('button', { name: 'Fechar análise', exact: true });
+    const hit = await closeAnalysis.boundingBox();
+    assert.ok(hit.width >= 44 && hit.height >= 44, 'entire analysis close hitbox');
+    await page.mouse.click(hit.x + 3, hit.y + 3);
+    await analysis.waitFor({ state: 'hidden' });
+
+    await click('Análise do deck');
+    await analysis.getByRole('heading', { name: 'Análise do deck' }).click();
+    await analysis.waitFor();
+    await analysis.getByRole('button', { name: 'Melhorias', exact: true }).click();
+    const improvementsSearch = analysis.getByRole('button', { name: 'Buscar melhorias', exact: true });
+    assert.ok(await improvementsSearch.evaluate(el => el.classList.contains('mod-cta') && el.classList.contains('miau-decks-improvements-search')));
+    assert.ok(await improvementsSearch.evaluate(el => {
+      const probe=document.createElement('span');probe.style.backgroundColor='var(--interactive-accent)';el.parentNode.appendChild(probe);
+      const matches=getComputedStyle(el).backgroundColor===getComputedStyle(probe).backgroundColor;probe.remove();return matches;
+    }));
+    await analysis.getByRole('button', { name: 'Funções', exact: true }).click();
+    await analysis.getByRole('button', { name: /Compra de cartas:/ }).click();
+    await analysis.getByRole('button', { name: 'Editar funções de Líder de Teste' }).click();
+    const roleEditor = page.locator('dialog').filter({has:page.locator('.miau-decks-role-editor')});
+    await roleEditor.waitFor();
+    const outer=await analysis.boundingBox();
+    const outside={x:Math.max(1,outer.x-6),y:outer.y+outer.height/2};
+    await page.mouse.click(outside.x,outside.y);
+    await roleEditor.waitFor();
+    await analysis.waitFor();
+    await roleEditor.getByRole('button',{name:'Cancelar',exact:true}).click();
+    await roleEditor.waitFor({state:'hidden'});
+    await analysis.waitFor();
+    await page.mouse.click(outside.x,outside.y);
+    await analysis.waitFor({state:'hidden'});
+
+    await click('Análise do deck');
+    await analysis.waitFor();
+    await page.keyboard.press('Escape');
+    await analysis.waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(async () => (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeAnalysis);
+    assert.deepEqual(requests,['fixture-session-token']);
 
     await worker.evaluate(() => openDecks());
     assert.equal(context.pages().filter(tab => tab.url() === appUrl).length, 1);
@@ -648,11 +878,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await duplicate.getByText('Miau Decks já está aberto em outra aba.').waitFor();
     await duplicate.close();
 
+    await click('Pilha');
     await page.close();
     const reopened = context.waitForEvent('page');
     await worker.evaluate(() => openDecks());
     page = await reopened;
     await page.getByText(/1\/4 na coleção/).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
+    await click('Grade');
     await context.close();
 
     await launch();
@@ -668,8 +902,10 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.deepEqual(requests, ['fixture-session-token'], 'cached price must not make another request');
     await click('Ajustes');
     assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), '');
+    await click('Fechar');
     const download = page.waitForEvent('download');
-    await click('Exportar backup');
+    await click('Exportar');
+    await page.locator('.browser-menu').getByRole('button',{name:'JSON · backup completo',exact:true}).click();
     const backupPath = await (await download).path();
     const backup = readFileSync(backupPath, 'utf8');
     assert.doesNotMatch(backup, /fixture-session-token|mypSecret|reefSecret/);
@@ -682,14 +918,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(preferredRow.preferredArt.images.length, 2);
     assert.equal(preferredRow.owned, 1);
     assert.equal(preferredRow.note, 'Nota que sobrevive ao navegador');
-    await click('Fechar');
     await click('Renomear');
     await page.getByRole('dialog').locator('input').fill('Título intermediário');
     await click('Salvar');
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
 
-    await click('Ajustes');
-    const input = page.locator('input[type=file]');
+    await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar',exact:true}).click();
+    await page.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    const input = page.locator('input[aria-label="Arquivo backup JSON"]');
     await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
     await page.getByText('Não foi possível importar o backup. Os dados locais foram preservados.').waitFor();
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
@@ -701,12 +938,151 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
     await page.getByText(/3,50/).waitFor();
     await click('Outras artes');
-    await click('Voltar à arte original');
+    await page.locator('dialog.miau-decks-art-shell').getByRole('button', { name: 'Comparar Arte original', exact: true }).click();
+    await page.locator('dialog.miau-decks-art-compare-shell').getByRole('button', { name: 'Voltar à arte original', exact: true }).click();
     await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor({ state: 'detached' });
     const saved = await page.evaluate(async () => (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     assert.equal(saved.decks[0].cards.find(row => row.name === 'Líder de Teste').preferredArt, undefined);
     assert.ok(saved.priceQuotes['myp|synthetic-1']);
     assert.deepEqual(requests, ['fixture-session-token']);
+    // Dedicated full-deck synthetic replacement flow. Preview never changes rows or prices.
+    await click('Importar deck');
+    await page.locator('textarea').fill('99 Terreno de Teste\n\nCommander\n1 Líder de Teste');
+    await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').waitFor();
+    const beforeSwap = await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await click('Análise do deck');
+    const fullAnalysis=page.locator('dialog.browser-modal-explicit-dismissal');
+    await fullAnalysis.getByRole('button',{name:'Melhorias',exact:true}).click();
+    await fullAnalysis.getByRole('button',{name:'Buscar melhorias',exact:true}).click();
+    await fullAnalysis.getByRole('button',{name:'Ver detalhes de Sugestão de Teste',exact:true}).click();
+    const details=fullAnalysis.locator('.miau-decks-improvements-detail-popup');
+    assert.equal(new URL(await details.getByRole('link',{name:'Ver na LigaMagic · Sugestão de Teste'}).getAttribute('href')).searchParams.get('card'),'Sugestão de Teste');
+    await details.getByRole('button',{name:'Ampliar Sugestão de Teste',exact:true}).click();
+    const cardZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    await cardZoom.getByRole('heading',{name:'Sugestão de Teste'}).waitFor();
+    await cardZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await cardZoom.waitFor({state:'hidden'});
+    await details.getByRole('button',{name:'Adicionar ao deck',exact:true}).click();
+    const outgoing=details.getByRole('button',{name:'Ampliar Terreno de Teste',exact:true});
+    await outgoing.click();
+    await cardZoom.getByRole('heading',{name:'Terreno de Teste'}).waitFor();
+    assert.equal(new URL(await cardZoom.getByRole('link',{name:'Ver na LigaMagic · Terreno de Teste'}).getAttribute('href')).searchParams.get('card'),'Terreno de Teste');
+    await cardZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await cardZoom.waitFor({state:'hidden'});
+    assert.equal(await outgoing.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await details.locator('.miau-decks-suggestion-swap-choice').getAttribute('aria-pressed'),'false');
+    await details.locator('.miau-decks-suggestion-swap-choice').click();
+    await outgoing.click();
+    await page.keyboard.press('Escape');
+    await cardZoom.waitFor({state:'hidden'});
+    assert.equal(await details.locator('.miau-decks-suggestion-swap-choice').getAttribute('aria-pressed'),'true');
+    assert.equal(await details.getByRole('button',{name:'Revisar troca',exact:true}).isEnabled(),true);
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeSwap);
+    assert.deepEqual(requests,['fixture-session-token']);
+    await details.getByRole('button',{name:'Cancelar inclusão/troca',exact:true}).click();
+    await details.getByRole('button',{name:'Fechar detalhes',exact:true}).click();
+    await fullAnalysis.getByRole('button',{name:'Fechar análise',exact:true}).click();
+    await fullAnalysis.waitFor({state:'hidden'});
+    const beforeRemove=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const landTile=page.locator('.miau-decks-card-tile[aria-label="Terreno de Teste"]');
+    await landTile.click({button:'right'});
+    const removalMenu=page.locator('.browser-menu');
+    await removalMenu.getByRole('button',{name:'Definir como comandante',exact:true}).waitFor();
+    await removalMenu.getByRole('button',{name:'Remover do deck',exact:true}).click();
+    const removeModal=page.locator('dialog').filter({has:page.locator('.miau-decks-remove-card')});
+    await removeModal.locator('p').filter({hasText:/99 cópia/}).waitFor();
+    assert.equal(await removeModal.getByLabel('Quantidade a remover').locator('option[value="99"]').textContent(),'Todas as 99 cópias');
+    await removeModal.getByLabel('Quantidade a remover').selectOption('99');
+    await removeModal.getByRole('button',{name:'Cancelar',exact:true}).click();
+    await removeModal.waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeRemove);
+    await landTile.click({button:'right'});
+    await removalMenu.getByRole('button',{name:'Remover do deck',exact:true}).click();
+    await removeModal.getByLabel('Quantidade a remover').selectOption('1');
+    await removeModal.getByRole('button',{name:'Confirmar remoção',exact:true}).click();
+    await removeModal.waitFor({state:'hidden'});
+    const afterRemove=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterRemove.decks.find(d=>d.id===afterRemove.activeDeckId).cards.find(r=>r.name==='Terreno de Teste').count,98);
+    assert.deepEqual(afterRemove.priceQuotes,beforeRemove.priceQuotes);
+    await click('Desfazer última alteração');
+    await page.waitForFunction(async()=>{const data=(await chrome.storage.local.get('miau-decks-data'))['miau-decks-data'];return data.decks.find(d=>d.id===data.activeDeckId).cards.find(r=>r.name==='Terreno de Teste').count===99;});
+    await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click({button:'right'});
+    await removalMenu.getByRole('button',{name:'Remover do deck (desmarque comandante primeiro)',exact:true}).click();
+    assert.equal(await removeModal.count(),0);
+    assert.deepEqual(requests,['fixture-session-token']);
+    // Standalone card selection must not write until confirming, and supports
+    // explicit replacement even while the deck still has room.
+    await click('Importar deck');
+    await page.locator('textarea').fill('2 Terreno de Teste\n\nCommander\n1 Líder de Teste');
+    await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    const beforeLooseAdd=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await click('Procurar cartas avulsas');
+    const looseAdd=page.locator('dialog.miau-decks-loose-shell');
+    await looseAdd.getByLabel('Nome da carta avulsa').fill('Avulsa de teste');
+    await looseAdd.getByLabel('Nome da carta avulsa').press('Enter');
+    await looseAdd.getByRole('button',{name:/Avulsa de teste A/}).click();
+    const addFromLoose=looseAdd.getByRole('button',{name:'Adicionar ao deck',exact:true});
+    await addFromLoose.click();
+    const looseConfirm=page.locator('dialog.miau-decks-loose-addition-shell');
+    await looseConfirm.getByRole('button',{name:'Confirmar inclusão',exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeLooseAdd);
+    await looseConfirm.getByRole('button',{name:'Cancelar inclusão/troca',exact:true}).click();
+    await looseConfirm.waitFor({state:'hidden'});
+    await addFromLoose.click();
+    await looseConfirm.getByRole('button',{name:'Confirmar inclusão',exact:true}).click();
+    await looseConfirm.waitFor({state:'hidden'});
+    assert.ok(await addFromLoose.isDisabled());
+    await looseAdd.getByRole('button',{name:/Avulsa de teste B/}).click();
+    await looseAdd.getByRole('button',{name:'Trocar por outra carta',exact:true}).click();
+    await looseConfirm.getByText('Qual carta sai?',{exact:true}).waitFor();
+    assert.equal(await looseConfirm.getByRole('button',{name:'Revisar troca',exact:true}).isEnabled(),false);
+    await looseConfirm.locator('.miau-decks-suggestion-swap-choice').filter({hasText:'Terreno de Teste'}).click();
+    await looseConfirm.getByRole('button',{name:'Revisar troca',exact:true}).click();
+    await looseConfirm.getByRole('button',{name:'Confirmar troca',exact:true}).click();
+    await looseConfirm.waitFor({state:'hidden'});
+    const afterLooseAdd=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const looseRows=afterLooseAdd.decks.find(d=>d.id===afterLooseAdd.activeDeckId).cards;
+    assert.equal(looseRows.filter(r=>r.board!=='Sideboard').reduce((n,r)=>n+r.count,0),4);
+    assert.equal(looseRows.find(r=>r.name==='Terreno de Teste').count,1);
+    assert.ok(looseRows.some(r=>r.name==='Avulsa de teste A'));assert.ok(looseRows.some(r=>r.name==='Avulsa de teste B'));
+    assert.deepEqual(afterLooseAdd.priceQuotes,beforeLooseAdd.priceQuotes);
+    assert.deepEqual(requests,['fixture-session-token']);
+    await looseAdd.getByRole('button',{name:'Fechar busca',exact:true}).click();
+    const txtDownload=page.waitForEvent('download');
+    await click('Exportar');
+    await page.locator('.browser-menu').getByRole('button',{name:'TXT · lista do deck',exact:true}).click();
+    const txtBackup=readFileSync(await (await txtDownload).path(),'utf8');
+    assert.match(txtBackup,/Commander\n1 Líder de Teste/);assert.match(txtBackup,/1 Terreno de Teste/);assert.doesNotMatch(txtBackup,/Nota|fixture-session-token/);
+    await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar',exact:true}).click();
+    await page.locator('.browser-menu').getByRole('button',{name:'TXT · novo deck',exact:true}).click();
+    const txtModal=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck TXT',exact:true})});
+    const txtInput=txtModal.getByLabel('Anexar arquivo TXT');
+    await txtInput.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from([0xff])});
+    await txtModal.getByText('Não foi possível ler a lista TXT. Nenhum deck foi alterado.').waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),afterLooseAdd);
+    await txtInput.setInputFiles({name:'Cópia TXT.txt',mimeType:'text/plain',buffer:Buffer.from(txtBackup)});
+    await txtModal.getByText(/Lista carregada/).waitFor();
+    await txtModal.getByLabel('Nome do novo deck').fill('Cópia TXT');
+    await txtModal.getByRole('button',{name:'Importar',exact:true}).click();
+    await txtModal.waitFor({state:'hidden'});
+    const afterTxt=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterTxt.decks.length,afterLooseAdd.decks.length+1);
+    assert.deepEqual(afterTxt.decks.slice(0,afterLooseAdd.decks.length),afterLooseAdd.decks);
+    assert.equal(afterTxt.decks.find(d=>d.id===afterTxt.activeDeckId).name,'Cópia TXT');
+    assert.deepEqual(afterTxt.priceQuotes,afterLooseAdd.priceQuotes);
+    await click('Importar deck');
+    const normalImport=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})});
+    await normalImport.getByLabel('Anexar arquivo TXT').setInputFiles({name:'Outro TXT.txt',mimeType:'text/plain',buffer:Buffer.from(txtBackup)});
+    await normalImport.getByText(/Lista carregada/).waitFor();
+    await normalImport.getByRole('button',{name:'Importar',exact:true}).click();
+    await normalImport.waitFor({state:'hidden'});
+    const afterAttachment=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterAttachment.decks.length,afterTxt.decks.length+1);
+    assert.deepEqual(afterAttachment.decks.slice(0,afterTxt.decks.length),afterTxt.decks);
+    assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });

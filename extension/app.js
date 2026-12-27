@@ -20,7 +20,7 @@ async function requestPrivacyConsent(root) {
   root.createEl('h1', { text: 'Privacidade do Miau Decks' });
   root.createEl('p', { text: 'Seus decks, coleção, comentários e preferências ficam neste perfil do navegador. Não há conta, sincronização remota, anúncios ou telemetria próprios.' });
   root.createEl('p', { text: 'Para exibir cartas, artes, sugestões e importar decks públicos, consultamos Scryfall e Moxfield. Consultas de preços enviam o nome da carta ao MYP Cards ou ReefAPI (LigaMagic); sua chave, se informada, fica somente na sessão e acompanha a consulta ao serviço correspondente. A cotação de câmbio vem do Banco Central. Esses serviços recebem seus dados de consulta e dados técnicos de conexão.' });
-  root.createEl('p', { text: 'O armazenamento local não é um cofre criptografado. Não inclua informações pessoais sensíveis nos comentários ou nomes dos decks. Você pode exportar um backup sem chaves em Ajustes ou remover a extensão para apagar os dados locais.' });
+  root.createEl('p', { text: 'O armazenamento local não é um cofre criptografado. Não inclua informações pessoais sensíveis nos comentários ou nomes dos decks. Você pode exportar um backup sem chaves no menu Exportar ou remover a extensão para apagar os dados locais.' });
   privacyLink(root);
   const controls = root.createDiv({ cls: 'browser-controls' });
   const accept = controls.createEl('button', { text: 'Aceitar e abrir', cls: 'mod-cta', type: 'button' });
@@ -205,24 +205,41 @@ class BrowserSettings extends Modal {
       await this.store.saveSettings();
       this.close();
     }));
-    root.createEl('h3', { text: 'Backup de decks' });
-    root.createEl('p', { text: 'Exporte um JSON compatível com o data.json do plugin ou importe uma cópia desse arquivo.' });
-    const file = root.createEl('input', { type: 'file', attr: { accept: '.json,application/json', hidden: '' } });
-    file.onchange = async () => {
-      const [selected] = file.files;
-      file.value = '';
-      if (selected) await importBackup(selected, this.store);
-    };
-    new Setting(root)
-      .addButton(button => button.setButtonText('Exportar backup').onClick(() => exportBackup(this.store)))
-      .addButton(button => button.setButtonText('Importar backup').onClick(() => file.click()));
+
   }
 }
 
+async function exportDeckTxt(store){
+  const deck=store.getActiveDeck(),rows=deck?.cards;
+  if(!rows){new Notice('Selecione um deck para exportar.');return;}
+  const snapshot=JSON.stringify(rows);
+  try{
+    await store.saveQueue;
+    if(store.getActiveDeck()!==deck||deck.cards!==rows||JSON.stringify(rows)!==snapshot)throw Error('O deck mudou. Exporte novamente.');
+    const text=serializeDeckTxt(rows);
+    const file=new Blob([text],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(file);
+    const link=document.createElement('a');link.href=url;link.download='miau-deck.txt';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }catch(_){new Notice('Não foi possível exportar a lista TXT sem perder dados. Use JSON ou confira o deck.');}
+}
+function headerMenu(button,items){
+  button.onclick=()=>{
+    const menu=new Menu();
+    for(const [title,action] of items)menu.addItem(item=>item.setTitle(title).onClick(action));
+    const bounds=button.getBoundingClientRect();
+    menu.showAtMouseEvent({target:button,clientX:bounds.left,clientY:bounds.bottom});
+  };
+}
 class BrowserDecksView extends MiauDecksView {
   render(options) {
     super.render(options);
     const toolbar = this.contentEl.querySelector('.miau-decks-toolbar');
+    const exportButton=toolbar.createEl('button',{text:'Exportar',attr:{type:'button','aria-haspopup':'true'}});
+    const importButton=toolbar.createEl('button',{text:'Importar',attr:{type:'button','aria-haspopup':'true'}});
+    const file=toolbar.createEl('input',{type:'file',attr:{accept:'.json,application/json',hidden:'','aria-label':'Arquivo backup JSON'}});
+    file.onchange=async()=>{const [selected]=file.files;file.value='';if(selected)await importBackup(selected,this.plugin);};
+    headerMenu(exportButton,[['TXT · lista do deck',()=>exportDeckTxt(this.plugin)],['JSON · backup completo',()=>exportBackup(this.plugin)]]);
+    headerMenu(importButton,[['TXT · novo deck',()=>new ImportModal(this.app,(text,name)=>this.importText(text,{newDeckName:name,strictTxt:true}),true).open()],['JSON · importar backup',()=>file.click()]]);
     toolbar.createEl('button', { text: 'Ajustes' }).onclick = () => new BrowserSettings(this.plugin).open();
   }
 }
