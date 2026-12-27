@@ -268,3 +268,5 @@ body .modal-container .modal.miau-decks-art-compare-shell,.miau-decks-art-compar
 .miau-decks-view.miau-decks-loose-detail{container-type:inline-size;height:auto;overflow:visible;min-width:0;}
 .miau-decks-loose-detail .miau-decks-detail-artbox{min-width:0;}
 @media(min-width:700px){.miau-decks-loose-area{grid-template-columns:minmax(0,.65fr) minmax(0,1fr);}.miau-decks-loose-results{max-height:62vh;}}
+
+.miau-decks-price-label .miau-decks-provider-link{color:var(--interactive-accent);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere;}.miau-decks-provider-link:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:2px;}.miau-decks-price .miau-decks-provider-copy[hidden]{display:none;}

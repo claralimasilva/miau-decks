@@ -14,13 +14,59 @@ function unitEnvironment(fetch, extras = {}) {
   const context = vm.createContext({
     HTMLElement: class {},
     window: { addEventListener() {} },
-    URL, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
+    URL, URLSearchParams, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink};\n})();', context);
   return context.api;
 }
+
+test('provider headers use proven MYP product and user-supplied Liga card route without network', () => {
+    const api=unitEnvironment(async()=>{throw Error('unexpected price request');});
+
+    const card={name:'Carta & teste',set:'THB',tcgplayer_id:123};
+    const row={id_marca:1,name_en:card.name,edition_code:'THB',tcg_productId:123,min_price:'3.50',link:'/magic/produto/97325/carta-teste'};
+    const exact=api.quoteMyp({cards:[row]},card);
+    assert.equal(api.providerLink('myp',card,exact).href,'https://mypcards.com/magic/produto/97325/carta-teste');
+    assert.equal(api.providerLink('myp',card,exact).kind,'product');
+    assert.equal(api.providerLink('myp',{...card,tcgplayer_id:999},exact).kind,'catalog');
+    assert.equal(api.providerLink('myp',{...card,name:'Outra carta'},exact).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,{...exact,urlProof:undefined}).kind,'catalog','legacy quote no proof');
+    const other={...row,edition_code:'SLD',tcg_productId:456,min_price:'2.00',link:'https://mypcards.com/magic/produto/191185/carta-teste'};
+    const across=api.quoteMyp({cards:[other]},card);
+    assert.equal(api.providerLink('myp',card,across).href,other.link);
+    assert.match(api.providerLink('myp',card,across).action,/edição da cotação/);
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[row,{...row,min_price:'2.99'}]},card)).kind,'catalog','duplicate provider identity');
+    for(const link of ['https://mypcards.com/magic','https://mypcards.com/magic/edicao/THB','https://mypcards.com/magic/produto/97325/carta-teste?token=secret','https://mypcards.com/magic/produto/97325/carta-teste#fragment','https://mypcards.com.evil.test/magic/produto/97325/carta','https://user@mypcards.com/magic/produto/97325/carta','https://mypcards.com:8443/magic/produto/97325/carta','//mypcards.com/magic/produto/97325/carta','/magic/produto/97325/../97325/carta','/magic/produto/97325/%63arta']){
+        assert.equal(api.mypProductUrl(link),'');
+        assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,link}]},card)).kind,'catalog');
+        assert.equal(api.providerLink('myp',card,{...exact,url:link}).kind,'catalog');
+    }
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,tcg_productId:null}]},card)).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,name_en:'Outro'}]},card)).kind,'catalog');
+    const liga=api.providerLink('liga',card,exact);
+    assert.equal(new URL(liga.href).origin,'https://www.ligamagic.com.br');
+    assert.equal(new URL(liga.href).searchParams.get('view'),'cards/card');
+    assert.equal(new URL(liga.href).searchParams.get('show'),'1');
+    assert.equal(new URL(liga.href).searchParams.get('card'),card.name);
+    assert.equal(liga.kind,'card');
+    assert.equal(api.providerLink('liga',{name:'Nekusar, the Mindrazer'},null).href,'https://www.ligamagic.com.br/?view=cards/card&show=1&card=Nekusar%2C+the+Mindrazer');
+    const doubleFace='Fire // Ice & Test';
+    assert.equal(new URL(api.providerLink('liga',{name:doubleFace},null).href).searchParams.get('card'),doubleFace);
+    assert.equal(api.providerLink('liga',{name:'A\nB'},null),null);
+
+    const data=diskFixture();data.priceQuotes['myp|id']={...exact,at:1};
+    const restored=api.readBackup(JSON.stringify(data)).priceQuotes['myp|id'];
+    assert.equal(restored.value,exact.value);
+    assert.equal(api.providerLink('myp',card,restored).href,exact.url);
+    data.priceQuotes['myp|id']={...exact,at:1,urlProof:undefined};
+    assert.equal(api.providerLink('myp',card,api.readBackup(JSON.stringify(data)).priceQuotes['myp|id']).kind,'catalog');
+    data.priceQuotes['myp|id']={...exact,at:1,url:'https://mypcards.com/magic/produto/1/card?token=bad'};
+    const unsafe=api.readBackup(JSON.stringify(data)).priceQuotes['myp|id'];
+    assert.equal(unsafe.value,exact.value);
+    assert.equal(api.providerLink('myp',card,unsafe).kind,'catalog');
+});
 
 test('expanded automatic roles preserve the v1 manual enum and backup', () => {
   const api = unitEnvironment();
@@ -579,7 +625,7 @@ async function intercept(context, observed, all = []) {
       observed.push((await request.allHeaders())['x-api-token']);
       await route.fulfill({ json: { cards: [{
         id_marca: 1, name_en: cards[0].name, edition_code: 'ABC',
-        tcg_productId: 1001, min_price: '3.50', min_price_condition: 'NM',
+        tcg_productId: 1001, min_price: '3.50', min_price_condition: 'NM', link: '/magic/produto/97325/carta-teste',
       }] } });
     } else {
       await route.abort();
@@ -720,6 +766,11 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(await compact.locator(':scope > *').count(), 2, 'no third quote tile');
     assert.ok(await compact.locator('.miau-decks-price').evaluateAll(boxes => boxes.every(box => !['auto','scroll'].includes(getComputedStyle(box).overflowY))));
     assert.deepEqual(requests, [], 'preview must not query paid prices');
+    const mypTitle=page.locator('.miau-decks-provider-link').filter({hasText:'MYP Cards'});
+    const ligaTitle=page.locator('.miau-decks-provider-link').filter({hasText:'LigaMagic'});
+    assert.equal(await mypTitle.getAttribute('href'),'https://mypcards.com/magic');
+    assert.equal(new URL(await ligaTitle.getAttribute('href')).searchParams.get('card'),'Líder de Teste');
+    assert.equal(await mypTitle.getAttribute('rel'),'noopener noreferrer');
     await click('Ajustes');
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
     await click('Salvar ajustes');
@@ -727,6 +778,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       .getByRole('button', { name: 'Consultar', exact: true }).click();
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token']);
+    assert.equal(await mypTitle.getAttribute('href'),'https://mypcards.com/magic/produto/97325/carta-teste');
     await page.getByRole('button', { name: 'Comparar Sugestão de Teste' }).waitFor();
     const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
       .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');

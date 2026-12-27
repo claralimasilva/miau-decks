@@ -121,7 +121,7 @@ function printSearchUrl(oracle,page){
     return API+'/cards/search?q='+encodeURIComponent('oracleid:'+oracle)+'&unique=prints&order=released&dir=desc&page='+page;
 }
 const quoteKey=(provider,c)=>`${provider}|${c.id||[canon(c.name),canon(c.set),String(c.collector_number||'')].join('|')}`;
-function cleanQuote(entry){if(!entry||typeof entry!=='object'||!Number.isFinite(entry.at)||entry.at<0||typeof entry.value!=='string'||entry.value.length>90)return null;return {at:entry.at,value:entry.value,label:typeof entry.label==='string'?entry.label.slice(0,200):'',url:safeUrl(entry.url,['mypcards.com','www.mypcards.com'])||undefined};}
+function cleanQuote(entry){if(!entry||typeof entry!=='object'||!Number.isFinite(entry.at)||entry.at<0||typeof entry.value!=='string'||entry.value.length>90)return null;const url=mypProductUrl(entry.url)||undefined,proof=url?mypLinkProof(entry.urlProof):null;return {at:entry.at,value:entry.value,label:typeof entry.label==='string'?entry.label.slice(0,200):'',url,...(proof?{urlProof:proof}:{})};}
 const canon = v => typeof v === 'string' ? v.normalize('NFC').trim().toLowerCase() : '';
 const clampSplit = n => Math.round(Math.min(75,Math.max(25,Number.isFinite(Number(n))?Number(n):52)));
 const COLOR_GROUPS=[['W','Branco'],['U','Azul'],['B','Preto'],['R','Vermelho'],['G','Verde'],['M','Multicolorida'],['C','Incolor'],['L','Terrenos'],['?','Sem dados']];
@@ -226,6 +226,41 @@ const cardType = c => ['creature','planeswalker','battle','artifact','enchantmen
 const artUrl = (c, size) => c?.image_uris?.[size] || c?.image_uris?.normal || c?.card_faces?.[0]?.image_uris?.[size] || c?.card_faces?.[0]?.image_uris?.normal || '';
 const safeUrl = (v, domains) => { try {const u = new URL(v);return u.protocol === 'https:' && domains.includes(u.hostname) && !u.username && !u.password ? u.href : ''; } catch (_) {return '';}};
 const valueBRL = v => (typeof v === 'number' || (typeof v === 'string' && /^\d+(?:\.\d{1,2})?$/.test(v))) && Number.isFinite(Number(v)) && Number(v)>0 ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v)) : null;
+// Verified public MYP product path. The product ID is supplied by the
+// matching API row; never manufacture it from a TCGplayer ID or card slug.
+function mypProductUrl(value){
+    if(typeof value!=='string'||value.length>512||!value)return '';
+    // Exact grammar: no credentials, ports, query, fragments, percent-escapes,
+    // traversal, protocol-relative URLs or arbitrary hosts can match.
+    const match=/^(https:\/\/(?:www\.)?mypcards\.com)?(\/magic\/produto\/[1-9]\d{0,15}\/[a-z0-9]+(?:[-_][a-z0-9]+)*)$/.exec(value);
+    return match&&match[0]===value?(match[1]||'https://mypcards.com')+match[2]:'';
+}
+function mypLinkProof(value){
+    if(!value||typeof value!=='object'||typeof value.name!=='string'||!value.name||value.name.length>300||/[\u0000-\u001f\u007f-\u009f]/.test(value.name)||typeof value.edition!=='string'||!/^[a-z0-9_-]{1,24}$/i.test(value.edition)||!Number.isSafeInteger(value.tcgId)||value.tcgId<1)return null;
+    return {name:canon(value.name),edition:canon(value.edition),tcgId:value.tcgId};
+}
+function mypQuoteProduct(quote,card){
+    const proof=mypLinkProof(quote?.urlProof);
+    if(!proof||proof.name!==canon(card?.name)||typeof quote?.label!=='string')return '';
+    if(quote.label.startsWith('Mínimo da edição · ')){
+        if(proof.tcgId!==card.tcgplayer_id||proof.edition!==canon(card.set))return '';
+    }else if(!quote.label.startsWith('Menor entre edições · '))return '';
+    return mypProductUrl(quote.url);
+}
+function providerLink(provider,card,quote){
+    const name=typeof card?.name==='string'?card.name.trim():'';
+    if(!name||name.length>300||/[\u0000-\u001f\u007f-\u009f]/.test(name))return null;
+    if(provider==='myp'){
+        const product=mypQuoteProduct(quote,card);
+        if(product)return {name,href:product,kind:'product',action:quote.label.startsWith('Mínimo da edição')?'Abrir carta da edição consultada':'Abrir carta na edição da cotação'};
+        return {name,href:'https://mypcards.com/magic',kind:'catalog',action:'Abrir catálogo'};
+    }
+    if(provider==='liga'){
+        const href='https://www.ligamagic.com.br/?view=cards/card&show=1&'+new URLSearchParams({card:name}).toString();
+        return {name,href,kind:'card',action:'Abrir carta na LigaMagic'};
+    }
+    return null;
+}
 function quoteMyp(data,c) {
     const matches = (Array.isArray(data?.cards) ? data.cards : []).filter(p => p.id_marca === 1 && [p.name_en,p.name_pt].some(n=>canon(n)===canon(c.name)));
     const exact = matches.filter(p => Number.isSafeInteger(c.tcgplayer_id) && p.tcg_productId === c.tcgplayer_id && canon(p.edition_code) === canon(c.set));
@@ -233,7 +268,9 @@ function quoteMyp(data,c) {
     const priced = qualifying.filter(p => valueBRL(p.min_price)).sort((a,b)=>Number(a.min_price)-Number(b.min_price));
     if (!priced.length) return {value:'Sem oferta',label:'MYP Cards'};
     const p=priced[0];
-    return {value:valueBRL(p.min_price),label:exact.length===1 ? 'Mínimo da edição · '+(p.min_price_condition||'') : 'Menor entre edições · '+(p.edition_code||'')+' '+(p.min_price_condition||''),url:safeUrl(p.link,['mypcards.com','www.mypcards.com'])};
+    const rowIdentity=Number.isSafeInteger(p.tcg_productId)&&p.tcg_productId>0&&typeof p.edition_code==='string'&&/^[a-z0-9_-]{1,24}$/i.test(p.edition_code)&&matches.filter(other=>other.tcg_productId===p.tcg_productId&&canon(other.edition_code)===canon(p.edition_code)).length===1;
+    const url=rowIdentity?mypProductUrl(p.link):'';
+    return {value:valueBRL(p.min_price),label:exact.length===1 ? 'Mínimo da edição · '+(p.min_price_condition||'') : 'Menor entre edições · '+(p.edition_code||'')+' '+(p.min_price_condition||''),url,...(url?{urlProof:{name:canon(c.name),edition:canon(p.edition_code),tcgId:p.tcg_productId}}:{})};
 }
 function quoteLiga(data,c) {
     if(data?.ok !== true || !Array.isArray(data.data?.editions)) throw Error('resposta inválida');
@@ -926,9 +963,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         const prices=quoteArea.createDiv({cls:'miau-decks-prices'});this.renderPrice(prices,c,'myp','MYP Cards');this.renderPrice(prices,c,'liga','LigaMagic');
         const links=quoteArea.createDiv({cls:'miau-decks-links'});
         const sf=safeUrl(c.scryfall_uri,['scryfall.com']);if(sf)links.createEl('a',{text:'Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
-        const li=`https://www.ligamagic.com.br/?view=cards/search&search=${encodeURIComponent(c.name)}`;
-        links.createEl('a',{text:'LigaMagic',href:li,attr:{target:'_blank',rel:'noopener noreferrer'}});
-        links.createEl('a',{text:'Fonte: MYP Cards',href:'https://mypcards.com',attr:{target:'_blank',rel:'noopener noreferrer'}});
+
     }
     async printPage(oracle,page){
         const key=oracle+'|'+page,now=Date.now(),cached=this.printCache.get(key);
@@ -1098,11 +1133,26 @@ class MiauDecksView extends obsidian_1.ItemView {
         modal.open();
     }
     renderPrice(root,c,provider,title){
-        const box=root.createDiv({cls:'miau-decks-price'});box.createDiv({cls:'miau-decks-price-label',text:title});
+        const box=root.createDiv({cls:'miau-decks-price'}),key=quoteKey(provider,c);
+        const label=box.createDiv({cls:'miau-decks-price-label'});
+        const destinationAction=box.createDiv({cls:'miau-decks-price-caption miau-decks-provider-action'});
+        let destination;
+        const linkFor=quote=>{
+            destination=providerLink(provider,c,quote);label.empty();destinationAction.empty();if(copy)copy.hidden=destination?.kind!=='catalog';
+            if(!destination){label.setText(title);return;}
+            label.createEl('a',{cls:'miau-decks-provider-link',text:title,href:destination.href,attr:{target:'_blank',rel:'noopener noreferrer',title:destination.action+' · '+destination.name,'aria-label':title+' · '+destination.action+' · '+destination.name}});
+            destinationAction.setText(destination.kind==='catalog'?'Abrir catálogo e buscar pelo nome':destination.action);
+        };
         const val=box.createDiv({cls:'miau-decks-price-value',text:'—'}), sub=box.createDiv({cls:'miau-decks-price-caption miau-decks-price-detail'}), date=box.createDiv({cls:'miau-decks-price-caption miau-decks-price-date'}), notice=box.createDiv({cls:'miau-decks-price-caption miau-decks-price-notice',attr:{'aria-live':'polite'}});
-        const key=quoteKey(provider,c);
+        let copy=null;
+        if(provider==='myp'){
+            copy=box.createEl('button',{cls:'miau-decks-provider-copy',text:'Copiar nome',attr:{type:'button','aria-label':'Copiar nome da carta para buscar no MYP Cards'}});
+            copy.hidden=true;
+            copy.onclick=async()=>{const name=destination?.kind==='catalog'?destination.name:'';if(!name)return;try{const clipboard=box.ownerDocument.defaultView?.navigator?.clipboard;if(!clipboard?.writeText)throw Error('clipboard unavailable');await clipboard.writeText(name);notice.setText('Nome copiado. Cole na busca do MYP Cards.');}catch(_){notice.setText('Busque por: '+name);}};
+        }
+        linkFor(this.plugin.priceQuotes[key]);
         const btn=box.createEl('button',{text:'Consultar',attr:{title:provider==='liga'?'A consulta usa 4 créditos ReefAPI':'Consulta gratuita da API MYP Cards'}});
-        const set=p=>{val.setText(p.value);sub.setText(p.label||'');if(p.url)sub.createEl('a',{text:' · Ver edição',href:p.url,attr:{target:'_blank',rel:'noopener noreferrer'}});const when=new Date(p.at);date.setText('Consulta: '+when.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' · '+when.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));date.title=when.toLocaleString('pt-BR');btn.setText('Atualizar');};
+        const set=p=>{linkFor(p);val.setText(p.value);sub.setText(p.label||'');const when=new Date(p.at);date.setText('Consulta: '+when.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' · '+when.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));date.title=when.toLocaleString('pt-BR');btn.setText('Atualizar');};
         const last=this.plugin.priceQuotes[key];if(last)set(last);
         box.createDiv({cls:'miau-decks-price-caption miau-decks-price-cost',text:provider==='liga'?'4 créditos por consulta':'Consulta gratuita'});
         btn.onclick=async()=>{if(provider==='liga'&&!this.plugin.getSecret('reef')){notice.setText('Configure a chave ReefAPI nos ajustes.');return;}btn.disabled=true;notice.setText('Consultando…');try{const p=await this.fetchPrice(provider,c,key);set(p);notice.setText('');}catch(e){const old=this.plugin.priceQuotes[key];if(old){set(old);notice.setText((e.status===429?'Limite atingido.':'Consulta indisponível.')+' Último preço mantido.');}else{val.setText('—');notice.setText(e.status===429?'Limite atingido. Tente mais tarde.':'Consulta indisponível. Tente mais tarde.');}}finally{btn.disabled=false;}};
