@@ -784,9 +784,49 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
     assert.equal(await decorativeIcon.textContent(), '▥');
     await captureStoreScreenshot(page);
+    const beforeAnalysis = await page.evaluate(async () =>
+      (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await click('Análise do deck');
-    await page.getByRole('dialog').getByText('Visão geral').waitFor();
-    await click('Fechar');
+    const analysis = page.locator('dialog.browser-modal-explicit-dismissal');
+    await analysis.getByText('Visão geral').waitFor();
+    const closeAnalysis = analysis.getByRole('button', { name: 'Fechar análise', exact: true });
+    const hit = await closeAnalysis.boundingBox();
+    assert.ok(hit.width >= 44 && hit.height >= 44, 'entire analysis close hitbox');
+    await page.mouse.click(hit.x + 3, hit.y + 3);
+    await analysis.waitFor({ state: 'hidden' });
+
+    await click('Análise do deck');
+    await analysis.getByRole('heading', { name: 'Análise do deck' }).click();
+    await analysis.waitFor();
+    await analysis.getByRole('button', { name: 'Melhorias', exact: true }).click();
+    const improvementsSearch = analysis.getByRole('button', { name: 'Buscar melhorias', exact: true });
+    assert.ok(await improvementsSearch.evaluate(el => el.classList.contains('mod-cta') && el.classList.contains('miau-decks-improvements-search')));
+    assert.ok(await improvementsSearch.evaluate(el => {
+      const probe=document.createElement('span');probe.style.backgroundColor='var(--interactive-accent)';el.parentNode.appendChild(probe);
+      const matches=getComputedStyle(el).backgroundColor===getComputedStyle(probe).backgroundColor;probe.remove();return matches;
+    }));
+    await analysis.getByRole('button', { name: 'Funções', exact: true }).click();
+    await analysis.getByRole('button', { name: /Compra de cartas:/ }).click();
+    await analysis.getByRole('button', { name: 'Editar funções de Líder de Teste' }).click();
+    const roleEditor = page.locator('dialog').filter({has:page.locator('.miau-decks-role-editor')});
+    await roleEditor.waitFor();
+    const outer=await analysis.boundingBox();
+    const outside={x:Math.max(1,outer.x-6),y:outer.y+outer.height/2};
+    await page.mouse.click(outside.x,outside.y);
+    await roleEditor.waitFor();
+    await analysis.waitFor();
+    await roleEditor.getByRole('button',{name:'Cancelar',exact:true}).click();
+    await roleEditor.waitFor({state:'hidden'});
+    await analysis.waitFor();
+    await page.mouse.click(outside.x,outside.y);
+    await analysis.waitFor({state:'hidden'});
+
+    await click('Análise do deck');
+    await analysis.waitFor();
+    await page.keyboard.press('Escape');
+    await analysis.waitFor({state:'hidden'});
+    assert.deepEqual(await page.evaluate(async () => (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeAnalysis);
+    assert.deepEqual(requests,['fixture-session-token']);
 
     await worker.evaluate(() => openDecks());
     assert.equal(context.pages().filter(tab => tab.url() === appUrl).length, 1);

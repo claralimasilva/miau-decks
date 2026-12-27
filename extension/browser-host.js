@@ -124,7 +124,9 @@ class Modal {
     const close = this.modalEl.createEl('button', {
       cls: 'browser-modal-close', text: '×', attr: { 'aria-label': 'Fechar' },
     });
+    close.type = 'button';
     close.onclick = () => this.close();
+    this.closeButton = close;
     this.contentEl = this.modalEl.createDiv({ cls: 'modal-content' });
     this.modalEl.createDiv({ cls: 'browser-modal-status', attr: { role: 'status' } });
     this.modalEl.addEventListener('close', () => {
@@ -141,6 +143,46 @@ class Modal {
       header.id = 'dialog-' + crypto.randomUUID();
       this.modalEl.setAttribute('aria-labelledby', header.id);
     }
+  }
+  configureDismissal({label, canDismiss}) {
+    const dialog = this.modalEl;
+    this.closeButton.setAttribute('aria-label', label);
+    this.closeButton.setAttribute('title', label);
+    dialog.classList.add('browser-modal-explicit-dismissal');
+    const isTop = () => Array.from(document.querySelectorAll('dialog[open]')).at(-1) === dialog
+      && !document.querySelector('.browser-menu:popover-open');
+    const available = () => isTop() && canDismiss();
+    const explain = () => dialog.querySelector('.browser-modal-status')?.setText('Conclua ou cancele a ação aberta antes de fechar.');
+    const attempt = () => { if (available()) this.close(); else if (isTop()) explain(); };
+    this.closeButton.onclick = attempt;
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      attempt();
+    });
+    const outside = event => {
+      const bounds = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right
+        || event.clientY < bounds.top || event.clientY > bounds.bottom);
+    };
+    let down = null, ready = false;
+    dialog.addEventListener('pointerdown', event => {
+      ready = false;
+      down = event.isPrimary && event.button === 0 && outside(event) && available()
+        ? {id: event.pointerId, x: event.clientX, y: event.clientY} : null;
+    });
+    dialog.addEventListener('pointermove', event => {
+      if (down && (event.pointerId !== down.id || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 10)) down = null;
+    });
+    dialog.addEventListener('pointercancel', () => { down = null; ready = false; });
+    dialog.addEventListener('pointerup', event => {
+      ready = !!down && event.pointerId === down.id && outside(event)
+        && Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 10 && available();
+      down = null;
+    });
+    dialog.addEventListener('click', event => {
+      const dismiss = ready && outside(event); ready = false;
+      if (dismiss) { event.preventDefault(); attempt(); }
+    });
   }
   close() { this.modalEl.close(); }
 }
