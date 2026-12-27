@@ -15,7 +15,7 @@ Depois de atualizar o código, gere o build novamente e clique em **Recarregar**
 
 ## Procurar cartas avulsas
 
-O botão no topo abre uma busca por nome independente dos decks. Escolha a ficha e amplie a arte; use Consultar nos quadros de preços somente quando desejar. Nenhum resultado modifica os decks ou a seleção atual. A busca é limitada à primeira página do Scryfall (até 24 resultados) e reutiliza cache e limite de requisições existentes. Não envia a lista do deck, comentários ou chaves ao Scryfall.
+O botão no topo abre uma busca por nome independente dos decks. Escolha a ficha e amplie a arte; use Consultar nos quadros de preços somente quando desejar. A busca e a visualização não modificam os decks ou a seleção atual; incluir ou trocar exige confirmação explícita. A busca é limitada à primeira página do Scryfall (até 24 resultados) e reutiliza cache e limite de requisições existentes. Não envia a lista do deck, comentários ou chaves ao Scryfall.
 
 ## Decks e backups
 
@@ -56,3 +56,5 @@ As miniaturas de cartas candidatas a sair abrem um popup de ampliação; fechar 
 A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, com até oito cartas sobrepostas por coluna e três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
 
 Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão direito. A confirmação informa o deck, a seção e a quantidade, e permite remover uma cópia ou todas. Comandantes exigem desmarcação explícita primeiro. A remoção reduz apenas o registro escolhido, ajusta o número na coleção ao limite restante e não altera outras cartas, preços ou anotações. **Desfazer última alteração** restaura a lista anterior enquanto ela ainda corresponder à revisão esperada nesta sessão.
+
+Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao deck** prepara uma inclusão confirmada; com 100 cartas, oferece a escolha do que sai. **Trocar por outra carta** permite a mesma revisão mesmo abaixo de 100. Só cartas com identidade e legalidade confirmadas nos metadados retornados podem entrar; uma carta já existente no deck ou Sideboard não é duplicada, e comandantes não podem sair numa troca. Nenhuma transferência ou consulta de preço acontece apenas ao procurar ou ampliar uma carta.

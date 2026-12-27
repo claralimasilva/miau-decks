@@ -8,7 +8,7 @@ A edição estável do Miau Decks mantém o gerenciador compartilhado pelo plugi
 
 ## Procurar cartas avulsas
 
-Use o botão **Procurar cartas avulsas**, no topo, para buscar por nome no Scryfall sem depender de um deck ativo. Confirme a busca pelo botão ou Enter, escolha um dos resultados e abra a ficha, arte ampliada e preços das fontes existentes. Nenhuma carta é adicionada, nenhum deck é criado, e abrir a ficha não consulta preços. A pesquisa usa até 24 resultados da primeira página (refine o nome se necessário), cache local de sessão e o mesmo limite de requisições Scryfall. Fechar a janela descarta a seleção; uma resposta já solicitada pode terminar sem mudar o painel.
+Use o botão **Procurar cartas avulsas**, no topo, para buscar por nome no Scryfall sem depender de um deck ativo. Confirme a busca pelo botão ou Enter, escolha um dos resultados e abra a ficha, arte ampliada e preços das fontes existentes. A pesquisa e a abertura da ficha não adicionam cartas nem criam decks; a inclusão ou troca exige ação e confirmação separadas. Abrir a ficha não consulta preços. A pesquisa usa até 24 resultados da primeira página (refine o nome se necessário), cache local de sessão e o mesmo limite de requisições Scryfall. Fechar a janela descarta a seleção; uma resposta já solicitada pode terminar sem mudar o painel.
 
 ## Importação e serviços de rede (0.3.17)
 
@@ -143,3 +143,5 @@ Na seleção de troca, toque na miniatura para abrir a carta em um popup de ampl
 A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, com até oito cartas sobrepostas por coluna e três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
 
 Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão direito. A confirmação informa o deck, a seção e a quantidade, e permite remover uma cópia ou todas. Comandantes exigem desmarcação explícita primeiro. A remoção reduz apenas o registro escolhido, ajusta o número na coleção ao limite restante e não altera outras cartas, preços ou anotações. **Desfazer última alteração** restaura a lista anterior enquanto ela ainda corresponder à revisão esperada nesta sessão.
+
+Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao deck** prepara uma inclusão confirmada; com 100 cartas, oferece a escolha do que sai. **Trocar por outra carta** permite a mesma revisão mesmo abaixo de 100. Só cartas com identidade e legalidade confirmadas nos metadados retornados podem entrar; uma carta já existente no deck ou Sideboard não é duplicada, e comandantes não podem sair numa troca. Nenhuma transferência ou consulta de preço acontece apenas ao procurar ou ampliar uma carta.

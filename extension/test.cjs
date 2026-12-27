@@ -987,6 +987,44 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await removalMenu.getByRole('button',{name:'Remover do deck (desmarque comandante primeiro)',exact:true}).click();
     assert.equal(await removeModal.count(),0);
     assert.deepEqual(requests,['fixture-session-token']);
+    // Standalone card selection must not write until confirming, and supports
+    // explicit replacement even while the deck still has room.
+    await click('Importar deck');
+    await page.locator('textarea').fill('2 Terreno de Teste\n\nCommander\n1 Líder de Teste');
+    await click('Importar');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    const beforeLooseAdd=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await click('Procurar cartas avulsas');
+    const looseAdd=page.locator('dialog.miau-decks-loose-shell');
+    await looseAdd.getByLabel('Nome da carta avulsa').fill('Avulsa de teste');
+    await looseAdd.getByLabel('Nome da carta avulsa').press('Enter');
+    await looseAdd.getByRole('button',{name:/Avulsa de teste A/}).click();
+    const addFromLoose=looseAdd.getByRole('button',{name:'Adicionar ao deck',exact:true});
+    await addFromLoose.click();
+    const looseConfirm=page.locator('dialog.miau-decks-loose-addition-shell');
+    await looseConfirm.getByRole('button',{name:'Confirmar inclusão',exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeLooseAdd);
+    await looseConfirm.getByRole('button',{name:'Cancelar inclusão/troca',exact:true}).click();
+    await looseConfirm.waitFor({state:'hidden'});
+    await addFromLoose.click();
+    await looseConfirm.getByRole('button',{name:'Confirmar inclusão',exact:true}).click();
+    await looseConfirm.waitFor({state:'hidden'});
+    assert.ok(await addFromLoose.isDisabled());
+    await looseAdd.getByRole('button',{name:/Avulsa de teste B/}).click();
+    await looseAdd.getByRole('button',{name:'Trocar por outra carta',exact:true}).click();
+    await looseConfirm.getByText('Qual carta sai?',{exact:true}).waitFor();
+    assert.equal(await looseConfirm.getByRole('button',{name:'Revisar troca',exact:true}).isEnabled(),false);
+    await looseConfirm.locator('.miau-decks-suggestion-swap-choice').filter({hasText:'Terreno de Teste'}).click();
+    await looseConfirm.getByRole('button',{name:'Revisar troca',exact:true}).click();
+    await looseConfirm.getByRole('button',{name:'Confirmar troca',exact:true}).click();
+    await looseConfirm.waitFor({state:'hidden'});
+    const afterLooseAdd=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const looseRows=afterLooseAdd.decks.find(d=>d.id===afterLooseAdd.activeDeckId).cards;
+    assert.equal(looseRows.filter(r=>r.board!=='Sideboard').reduce((n,r)=>n+r.count,0),4);
+    assert.equal(looseRows.find(r=>r.name==='Terreno de Teste').count,1);
+    assert.ok(looseRows.some(r=>r.name==='Avulsa de teste A'));assert.ok(looseRows.some(r=>r.name==='Avulsa de teste B'));
+    assert.deepEqual(afterLooseAdd.priceQuotes,beforeLooseAdd.priceQuotes);
+    assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });
