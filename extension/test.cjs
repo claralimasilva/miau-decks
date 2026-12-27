@@ -580,6 +580,7 @@ const looseFixtures = [
   { ...card('Avulsa de teste B', 'Sorcery', 702), id: mockOracle(802) },
 ];
 
+const loosePrinting = { ...looseFixtures[0], id: mockOracle(901), set_name:'Edição avulsa',collector_number:'91' };
 const preferredPrinting = {
   ...cards[0], id: mockOracle(900), set_name: 'Edição de teste', collector_number: '42',
   image_uris: undefined,
@@ -649,6 +650,8 @@ async function intercept(context, observed, all = []) {
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/search') {
       if (url.searchParams.get('q') === 'name:"Avulsa de teste"' && url.searchParams.get('unique') === 'cards') {
         await route.fulfill({ json: { object: 'list', data: looseFixtures, has_more: false } });
+      } else if (url.searchParams.get('q') === 'oracleid:' + looseFixtures[0].oracle_id && url.searchParams.get('unique') === 'prints') {
+        await route.fulfill({ json: { data: [loosePrinting], has_more: false } });
       } else if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
         await route.fulfill({ json: { data: [preferredPrinting], has_more: false } });
       } else {
@@ -1201,6 +1204,37 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.waitForFunction(async()=>{const data=(await chrome.storage.local.get('miau-decks-data'))['miau-decks-data'];return data.decks.find(d=>d.id===data.activeDeckId).cards.some(row=>row.name==='Pilha B');});
     assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeBulk);
     await click('Grade');
+    assert.deepEqual(requests,['fixture-session-token']);
+    const beforeLooseArt=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const printCount=printRequests(allRequests).length;
+    await click('Procurar cartas avulsas');
+    const looseArts=page.locator('dialog.miau-decks-loose-shell');
+    await looseArts.getByLabel('Nome da carta avulsa').fill('Avulsa de teste');
+    await looseArts.getByLabel('Nome da carta avulsa').press('Enter');
+    await looseArts.getByRole('button',{name:/Avulsa de teste A/}).click();
+    assert.equal(printRequests(allRequests).length,printCount);
+    await looseArts.getByRole('button',{name:'Outras artes',exact:true}).click();
+    const gallery=page.locator('dialog.miau-decks-art-shell');
+    await gallery.getByRole('button',{name:'Comparar Edição avulsa #91',exact:true}).waitFor();
+    assert.equal(printRequests(allRequests).length,printCount+1);
+    await gallery.getByRole('button',{name:'Comparar Edição avulsa #91',exact:true}).click();
+    const readOnlyCompare=page.locator('dialog.miau-decks-art-compare-shell');
+    assert.equal(await readOnlyCompare.getByRole('button',{name:'Usar esta arte',exact:true}).count(),0);
+    await readOnlyCompare.getByRole('button',{name:'Voltar às artes',exact:true}).click();
+    await gallery.getByRole('button',{name:'Fechar artes',exact:true}).click();
+    await looseArts.getByRole('button',{name:'Ampliar Avulsa de teste A',exact:true}).click();
+    const looseZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    const actionRow=looseZoom.getByRole('group',{name:'Ações da carta'});
+    await actionRow.getByRole('button',{name:'Copiar imagem de Avulsa de teste A'}).waitFor();
+    await actionRow.getByRole('link',{name:'Ver na LigaMagic · Avulsa de teste A'}).waitFor();
+    await actionRow.getByRole('button',{name:'Outras artes',exact:true}).click();
+    await gallery.getByRole('button',{name:'Comparar Edição avulsa #91',exact:true}).waitFor();
+    assert.equal(printRequests(allRequests).length,printCount+1,'zoom uses cached print page');
+    await gallery.getByRole('button',{name:'Fechar artes',exact:true}).click();
+    assert.equal(await actionRow.getByRole('button',{name:'Outras artes',exact:true}).evaluate(el=>document.activeElement===el),true);
+    await actionRow.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await looseArts.getByRole('button',{name:'Fechar busca',exact:true}).click();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeLooseArt);
     assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();

@@ -278,9 +278,9 @@ function renderLigaCardLink(root,card){
     if(!destination)return null;
     return root.createEl('a',{cls:'miau-decks-liga-card-link',text:'Ver na LigaMagic',href:destination.href,attr:{target:'_blank',rel:'noopener noreferrer',title:'Abrir carta na LigaMagic · '+destination.name,'aria-label':'Ver na LigaMagic · '+destination.name}});
 }
-function openCardZoom(app,card,row,trigger,onViewDetails=null){
+function openCardZoom(app,card,row,trigger,onViewDetails=null,onArts=null){
     if(!card?.name)return;
-    const modal=new CardZoomModal(app,card,row,trigger,onViewDetails);modal.open();return modal;
+    const modal=new CardZoomModal(app,card,row,trigger,onViewDetails,onArts);modal.open();return modal;
 }
 function quoteMyp(data,c) {
     const matches = (Array.isArray(data?.cards) ? data.cards : []).filter(p => p.id_marca === 1 && [p.name_en,p.name_pt].some(n=>canon(n)===canon(c.name)));
@@ -736,7 +736,7 @@ class LooseCardSearchModal extends S.Modal {
         const area=root.createDiv({cls:'miau-decks-loose-area'});
         this.results=area.createDiv({cls:'miau-decks-loose-results'});
         this.detail=area.createDiv({cls:'miau-decks-view miau-decks-loose-detail',attr:{tabindex:'-1'}});
-        this.input.oninput=()=>{this.epoch++;this.results.empty();this.detail.empty();this.status.setText('Clique em Pesquisar ou pressione Enter.');this.searchButton.disabled=false;};
+        this.input.oninput=()=>{this.closeArtPreview();this.epoch++;this.results.empty();this.detail.empty();this.status.setText('Clique em Pesquisar ou pressione Enter.');this.searchButton.disabled=false;};
         this.input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!this.searchButton.disabled)this.search();}};
         this.searchButton.onclick=()=>this.search();
         this.status.setText('Clique em Pesquisar ou pressione Enter.');
@@ -744,8 +744,10 @@ class LooseCardSearchModal extends S.Modal {
     }
     current(epoch){return !this.closed&&this.epoch===epoch&&this.contentEl.isConnected!==false&&
         (typeof this.modalEl?.open!=='boolean'||this.modalEl.open);}
+    closeArtPreview(){if(this.view.artPicker?.previewOwner===this)this.view.closeArtPicker();}
     async search(){
         if(this.closed)return;
+        this.closeArtPreview();
         const name=looseCardQuery(this.input.value),epoch=++this.epoch;
         this.results.empty();this.detail.empty();
         if(!name){this.status.setText('Digite um nome de 2 a 100 caracteres, sem aspas ou controles.');return;}
@@ -765,9 +767,10 @@ class LooseCardSearchModal extends S.Modal {
                 if(card.set_name||card.set)labels.createEl('small',{text:[card.set_name||card.set,card.collector_number].filter(Boolean).join(' · #')});
                 button.onclick=()=>{
                     if(!this.current(epoch))return;
+                    this.closeArtPreview();
                     for(const item of this.results.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===button));
                     this.detail.empty();
-                    this.view.renderCardFace(this.detail,card,null);
+                    this.view.renderCardFace(this.detail,card,null,{previewOwner:this,previewCurrent:()=>this.current(epoch)&&this.view.looseSearchModal===this&&button.getAttribute('aria-pressed')==='true'});
                     this.renderAdditionActions(card,epoch);
                     this.detail.focus?.();
                 };
@@ -792,7 +795,7 @@ class LooseCardSearchModal extends S.Modal {
         if(deck){const plan=planSuggestionAddition(deck.cards,this.view.cache,card);if(plan.error)box.createEl('small',{text:plan.error});}
     }
     onClose(){
-        this.closed=true;this.epoch++;this.additionModal?.close();this.contentEl.empty();
+        this.closed=true;this.epoch++;this.closeArtPreview();this.additionModal?.close();this.contentEl.empty();
         if(this.view.looseSearchModal===this)this.view.looseSearchModal=null;
         if(this.trigger?.isConnected)this.trigger.focus?.();else this.view.contentEl.querySelector('.miau-decks-loose-trigger')?.focus?.();
     }
@@ -858,7 +861,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         const popoutBtn=toolbar.createEl('button',{text:popout?'Integrar ao Obsidian':'Abrir em janela'});
         popoutBtn.title=popout?'Voltar à janela principal':'Abrir o Miau Decks em uma janela separada';
         popoutBtn.onclick=()=>popout?this.integrate():this.openPopout();
-        const analysisBtn=toolbar.createEl('button',{text:'Análise do deck'});S.setIcon?.(analysisBtn.createSpan({cls:'miau-decks-analysis-icon',attr:{'aria-hidden':'true'}}),'chart-no-axes-column');analysisBtn.onclick=()=>{const deck=this.plugin.getActiveDeck();if(!deck)return;new DeckAnalysisModal(this.app,()=>deckStats(deck.cards,this.cache),key=>{if(this.plugin.getActiveDeck()!==deck||this.deck!==deck.cards)return null;const row=deck.cards.find(r=>rowKey(r)===key);return row?{row,card:this.cache.get(canon(row.name))}:null;},async (key,value)=>{if(this.plugin.getActiveDeck()!==deck||this.deck!==deck.cards)throw Error('Deck alterado');const row=deck.cards.find(r=>rowKey(r)===key);if(!row)throw Error('Carta ausente');const previous=row.functions;if(value===null)delete row.functions;else row.functions=sanitizeRoles(value);try{await this.plugin.persistDecks();}catch(e){if(previous===undefined)delete row.functions;else row.functions=previous;throw e;}this.render();},()=>this.plugin.getActiveDeck()===deck&&this.deck===deck.cards?{rows:deck.cards,cache:this.cache,request:args=>this.scry(args),results:this.improvementCache,prepareCommanders:keys=>this.prepareCommanderSelection(deck,keys),saveCommanders:confirmation=>this.saveCommanderSelection(confirmation),openCommanders:onSaved=>this.openCommanderSelection(null,deck,onSaved),prepareAddition:(card,removeKey,forceSwap=false)=>this.prepareSuggestionAddition(deck,card,removeKey,forceSwap),saveAddition:confirmation=>this.saveSuggestionAddition(confirmation),canUndoSuggestion:()=>this.canUndoSuggestion(deck),undoSuggestion:()=>this.undoSuggestion(deck),exchangeStatus:()=>this.plugin.exchangeStatus(),refreshExchange:()=>this.plugin.refreshExchange()}:null).open();};
+        const analysisBtn=toolbar.createEl('button',{text:'Análise do deck'});S.setIcon?.(analysisBtn.createSpan({cls:'miau-decks-analysis-icon',attr:{'aria-hidden':'true'}}),'chart-no-axes-column');analysisBtn.onclick=()=>{const deck=this.plugin.getActiveDeck();if(!deck)return;new DeckAnalysisModal(this.app,()=>deckStats(deck.cards,this.cache),key=>{if(this.plugin.getActiveDeck()!==deck||this.deck!==deck.cards)return null;const row=deck.cards.find(r=>rowKey(r)===key);return row?{row,card:this.cache.get(canon(row.name))}:null;},async (key,value)=>{if(this.plugin.getActiveDeck()!==deck||this.deck!==deck.cards)throw Error('Deck alterado');const row=deck.cards.find(r=>rowKey(r)===key);if(!row)throw Error('Carta ausente');const previous=row.functions;if(value===null)delete row.functions;else row.functions=sanitizeRoles(value);try{await this.plugin.persistDecks();}catch(e){if(previous===undefined)delete row.functions;else row.functions=previous;throw e;}this.render();},()=>this.plugin.getActiveDeck()===deck&&this.deck===deck.cards?{rows:deck.cards,cache:this.cache,request:args=>this.scry(args),results:this.improvementCache,previewArts:(...args)=>this.previewArts(...args),prepareCommanders:keys=>this.prepareCommanderSelection(deck,keys),saveCommanders:confirmation=>this.saveCommanderSelection(confirmation),openCommanders:onSaved=>this.openCommanderSelection(null,deck,onSaved),prepareAddition:(card,removeKey,forceSwap=false)=>this.prepareSuggestionAddition(deck,card,removeKey,forceSwap),saveAddition:confirmation=>this.saveSuggestionAddition(confirmation),canUndoSuggestion:()=>this.canUndoSuggestion(deck),undoSuggestion:()=>this.undoSuggestion(deck),exchangeStatus:()=>this.plugin.exchangeStatus(),refreshExchange:()=>this.plugin.refreshExchange()}:null).open();};
         const total=this.deck.reduce((n,r)=>n+r.count,0), have=this.deck.reduce((n,r)=>n+owned(r),0);
         toolbar.createSpan({cls:'miau-decks-collection-total',text:`${have}/${total} na coleção · ${total-have} faltam`});
         const filter=toolbar.createEl('select',{cls:'miau-decks-filter',attr:{'aria-label':'Filtrar pela coleção'}});
@@ -1213,7 +1216,7 @@ class MiauDecksView extends obsidian_1.ItemView {
             const heading=tile.createSpan({cls:'miau-decks-stack-heading',attr:{'aria-hidden':'true'}});
             heading.createSpan({cls:'miau-decks-stack-title',text:card.name});
             heading.createSpan({cls:'miau-decks-stack-meta',text:meta});
-            tile.onclick=()=>openCardZoom(this.app,cached||{name:card.name},card,tile,()=>{if(this.plugin.getActiveDeck()?.cards===this.deck&&this.deck.includes(card)&&this.deck.filter(row=>rowKey(row)===rowKey(card)).length===1)this.selectRow(card);});
+            tile.onclick=()=>openCardZoom(this.app,cached||{name:card.name},card,tile,()=>{if(this.plugin.getActiveDeck()?.cards===this.deck&&this.deck.includes(card)&&this.deck.filter(row=>rowKey(row)===rowKey(card)).length===1)this.selectRow(card);},(...args)=>this.previewArts(...args));
         }else tile.onclick=()=>this.selectRow(card);
         const activate=tile.onclick;tile.createSpan({cls:'miau-decks-bulk-mark',attr:{'aria-hidden':'true',hidden:''}});
         tile.onclick=e=>{if(this.bulkSelection||e?.ctrlKey||e?.metaKey){if(this.bulkEligible(card)){e?.preventDefault?.();this.toggleBulkRow(card);}return;}return activate();};
@@ -1242,11 +1245,15 @@ class MiauDecksView extends obsidian_1.ItemView {
     }
     highlightComparison(){for(const el of this.contentEl.querySelectorAll('.miau-decks-similar-grid button'))el.toggleClass('is-selected',!!this.comparison&&el.dataset.cardKey===(this.comparison.oracle_id||canon(this.comparison.name)));}
     selectSimilar(card){const host=this.contentEl.querySelector('.miau-decks-comparison-host');if(!host||!this.selected)return;this.comparison=card;this.renderComparison(host);this.highlightComparison();}
-    renderCardFace(root,c,row){
+    renderCardFace(root,c,row,{previewOwner=null,previewCurrent=null}={}){
         const top=root.createDiv({cls:'miau-decks-detail-top'});
         const left=top.createDiv({cls:'miau-decks-detail-artbox'});
-        const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});const image=zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});attachArtworkCopy(image,faces[0].url);zoom.onclick=()=>openCardZoom(this.app,c,row,zoom);}
+        const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});const image=zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});attachArtworkCopy(image,faces[0].url);zoom.onclick=()=>openCardZoom(this.app,c,row,zoom,null,(...args)=>this.previewArts(...args));}
         if(row&&confirmedPrintSearch(c)&&cardAliases(c).includes(canon(row.name))){const select=left.createEl('button',{cls:'miau-decks-art-trigger',text:'Outras artes',attr:{type:'button'}});select.onclick=()=>this.openArtPicker(root,left,select,c,row);if(row.preferredArt?.oracleId===c.oracle_id)left.createDiv({cls:'miau-decks-art-label',text:'Arte preferida · '+row.preferredArt.edition+' #'+row.preferredArt.collector+' (visual apenas)'});}
+        else if(!row&&previewOwner&&typeof previewCurrent==='function'&&confirmedPrintSearch(c)){
+            const select=left.createEl('button',{cls:'miau-decks-art-trigger',text:'Outras artes',attr:{type:'button'}});
+            select.onclick=()=>this.openArtPicker(root,left,select,c,null,{previewOwner,previewCurrent});
+        }
         const right=top.createDiv({cls:'miau-decks-detail-info'});
         right.createEl('h2',{cls:'miau-decks-name',text:c.name});
         if(c.mana_cost)right.createDiv({cls:'miau-decks-mana',text:c.mana_cost});
@@ -1289,20 +1296,27 @@ class MiauDecksView extends obsidian_1.ItemView {
         })().finally(()=>this.printPending.delete(key));this.printPending.set(key,work);return work;
     }
     closeArtPicker(){this.artPicker?.close();}
-    openArtPicker(root,left,trigger,c,row){
-        if(this.artPicker||this.savingArt)return;
+    previewArts(card,trigger,owner,current){
+        return this.openArtPicker(owner.contentEl,owner.contentEl,trigger,card,null,{previewOwner:owner,previewCurrent:current});
+    }
+    openArtPicker(root,left,trigger,c,row,{previewOwner=null,previewCurrent=null}={}){
+        if(this.artPicker||this.savingArt||!confirmedPrintSearch(c))return;
+        const readOnly=!row&&!!previewOwner&&typeof previewCurrent==='function';
         const deck=this.plugin.getActiveDeck(),rows=this.deck,epoch=this.selectionEpoch,oracle=c.oracle_id;
-        if(!confirmedPrintSearch(c)||!deck||deck.cards!==rows||!rows.includes(row)||rows.filter(r=>rowKey(r)===rowKey(row)).length!==1)return;
-        const selectionCurrent=()=>this.plugin.getActiveDeck()===deck&&this.deck===rows&&deck.cards===rows&&rows.includes(row)&&rows.filter(r=>rowKey(r)===rowKey(row)).length===1&&this.selectionEpoch===epoch&&this.selectedRow===row&&this.selected?.oracle_id===oracle;
-        const baseline=JSON.stringify(row.preferredArt??null);
+        if(!readOnly&&(!row||!deck||deck.cards!==rows||!rows.includes(row)||rows.filter(r=>rowKey(r)===rowKey(row)).length!==1))return;
+        const selectionCurrent=readOnly
+            ?()=>trigger.isConnected&&previewCurrent()
+            :()=>this.plugin.getActiveDeck()===deck&&this.deck===rows&&deck.cards===rows&&rows.includes(row)&&rows.filter(r=>rowKey(r)===rowKey(row)).length===1&&this.selectionEpoch===epoch&&this.selectedRow===row&&this.selected?.oracle_id===oracle;
+        if(readOnly&&!selectionCurrent())return;
+        const baseline=JSON.stringify(row?.preferredArt??null);
         const modal=new S.Modal(this.app);
         this.artPicker=modal;
-        modal.selectionCurrent=selectionCurrent;
+        modal.selectionCurrent=selectionCurrent;modal.previewOwner=readOnly?previewOwner:null;
         let closed=false,saving=false,busy=false,source=0,more=false,loaded=false,visible=48,comparison=null;
         const picker=modal.contentEl;
         const original={printingId:c.id,pref:null,label:'Arte original',images:visualFaces(null,c,'large'),thumbs:visualFaces(null,c,'small')};
         const results=[original];let initialPrintingId=original.printingId;
-        const stored=row.preferredArt;
+        const stored=row?.preferredArt;
         if(stored?.oracleId===oracle&&uuid(stored.printingId)&&stored.printingId!==c.id&&Array.isArray(stored.images)&&stored.images.length>0&&stored.images.length<=2){
             const images=stored.images.map(f=>({name:String(f?.name||c.name).slice(0,200),normal:artImage(f?.normal),small:artImage(f?.small),large:artImage(f?.large)}));
             if(images.every(f=>f.normal)){
@@ -1320,7 +1334,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         modal.close=()=>{if(closed||saving)return;closed=true;closeComparison();if(this.artPicker===modal)this.artPicker=null;hostClose();};
         modal.onClose=()=>{closed=true;closeComparison();if(this.artPicker===modal)this.artPicker=null;picker.empty();restoreFocus();};
         let grid,status,loadMore,reset,cancel;
-        const unchanged=()=>JSON.stringify(row.preferredArt??null)===baseline;
+        const unchanged=()=>readOnly||JSON.stringify(row.preferredArt??null)===baseline;
         const activeItem=()=>results.find(item=>item.printingId===initialPrintingId)||original;
         const focusTile=id=>Array.from(grid.querySelectorAll('button')).find(b=>b.dataset.printingId===id)?.focus?.();
         const setCloseState=(m,locked)=>{
@@ -1333,34 +1347,34 @@ class MiauDecksView extends obsidian_1.ItemView {
             grid.empty();
             for(const item of results.slice(0,visible)){
                 const chosen=item.printingId===activeItem().printingId;
-                const tile=grid.createEl('button',{cls:'miau-decks-art-tile',attr:{type:'button','aria-label':'Comparar '+item.label+(chosen?' (em uso)':''),'aria-pressed':String(chosen)}});
+                const tile=grid.createEl('button',{cls:'miau-decks-art-tile',attr:{type:'button','aria-label':'Comparar '+item.label+(chosen?(readOnly?' (original)':' (em uso)'):''),'aria-pressed':String(chosen)}});
                 tile.dataset.printingId=item.printingId;
                 const thumbs=tile.createDiv({cls:'miau-decks-art-thumbs'});
                 for(const face of item.thumbs)thumbs.createEl('img',{attr:{src:face.url,alt:face.name,loading:'lazy',decoding:'async'}});
                 tile.createEl('span',{text:item.label});
-                if(chosen)tile.createEl('small',{text:'Em uso'});
+                if(chosen)tile.createEl('small',{text:readOnly?'Original':'Em uso'});
                 tile.disabled=saving||busy||!unchanged();
                 tile.onclick=()=>openComparison(item);
             }
             loadMore.hidden=visible>=results.length&&(!more||source>=5);
             loadMore.disabled=saving||busy;
-            reset.disabled=saving||!unchanged();
+            if(reset)reset.disabled=saving||!unchanged();
             cancel.disabled=saving;
             setCloseState(modal,saving);
             if(comparison){
-                comparison.use.disabled=saving||busy||!loaded||!unchanged();
-                comparison.reset.disabled=saving||!unchanged();
+                if(comparison.use)comparison.use.disabled=saving||busy||!loaded||!unchanged();
+                if(comparison.reset)comparison.reset.disabled=saving||!unchanged();
                 comparison.cancel.disabled=saving;
                 setCloseState(comparison.modal,saving);
             }else if(focused)focusTile(focused);
         };
         const repaint=()=>{
-            if(!selectionCurrent())return;
+            if(readOnly||!selectionCurrent())return;
             const host=this.contentEl.querySelector('.miau-decks-comparison-host');if(host){this.renderComparison(host);host.querySelector('.miau-decks-art-trigger')?.focus?.();}
             for(const tile of this.contentEl.querySelectorAll('.miau-decks-card-tile'))if(tile.dataset.rowKey===rowKey(row)){const image=tile.querySelector('img');const f=visualFaces(row,c,'small')[0];if(image&&tile.classList.contains('miau-decks-stack-card'))this.setPileArtwork(tile,image,f?.url||'');else if(image&&f){image.src=f.url;tile.querySelector('.miau-decks-fallback-name')?.remove();}else if(image){image.removeAttribute('src');if(!tile.querySelector('.miau-decks-fallback-name'))tile.createSpan({cls:'miau-decks-fallback-name',text:row.name});}}
         };
         const save=async pref=>{
-            if(!current()||saving||this.savingArt||this.savingSuggestion||this.savingCommanders)return;
+            if(readOnly||!current()||saving||this.savingArt||this.savingSuggestion||this.savingCommanders)return;
             if(JSON.stringify(row.preferredArt??null)!==baseline){status.setText('A arte mudou. Feche e abra novamente.');comparison?.status.setText('A arte mudou. Feche e abra novamente.');return;}
             if(pref&&pref.printingId===c.id)pref=null;
             const old=row.preferredArt;
@@ -1388,7 +1402,7 @@ class MiauDecksView extends obsidian_1.ItemView {
                 (child.modalEl??panel.closest('.modal'))?.addClass('miau-decks-art-compare-shell');
                 panel.createEl('h2',{text:'Comparar artes · '+c.name});
                 const columns=panel.createDiv({cls:'miau-decks-art-compare'});
-                for(const [heading,entry] of [['Arte em uso',activeItem()],['Arte candidata',item]]){
+                for(const [heading,entry] of [[readOnly?'Arte original':'Arte em uso',activeItem()],['Arte candidata',item]]){
                     const column=columns.createDiv({cls:'miau-decks-art-column'});
                     column.createEl('h3',{text:heading});
                     column.createEl('p',{text:entry.label});
@@ -1399,9 +1413,11 @@ class MiauDecksView extends obsidian_1.ItemView {
                 renderLigaCardLink(panel,c);
                 state.status=panel.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
                 const actions=panel.createDiv({cls:'miau-decks-art-actions'});
-                state.use=actions.createEl('button',{cls:'mod-cta',text:'Usar esta arte',attr:{type:'button'}});state.use.onclick=()=>save(item.pref);
-                state.reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});state.reset.onclick=()=>save(null);
-                state.cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}});state.cancel.onclick=()=>child.close();
+                if(!readOnly){
+                    state.use=actions.createEl('button',{cls:'mod-cta',text:'Usar esta arte',attr:{type:'button'}});state.use.onclick=()=>save(item.pref);
+                    state.reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});state.reset.onclick=()=>save(null);
+                }
+                state.cancel=actions.createEl('button',{text:readOnly?'Voltar às artes':'Cancelar',attr:{type:'button'}});state.cancel.onclick=()=>child.close();
                 panel.onkeydown=e=>{if(e.key==='Escape'&&saving){e.preventDefault();e.stopPropagation?.();}};
                 child.modalEl?.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
                 render();state.cancel.focus?.();
@@ -1428,19 +1444,19 @@ class MiauDecksView extends obsidian_1.ItemView {
             picker.empty();picker.addClass('miau-decks-art-picker');
             (modal.modalEl??picker.closest('.modal'))?.addClass('miau-decks-art-shell');
             picker.createEl('h2',{text:'Outras artes · '+c.name});
-            picker.createEl('p',{text:'Escolha uma miniatura para comparar. Carta, edição, quantidade, funções e preços do deck permanecem os mesmos.'});
+            picker.createEl('p',{text:readOnly?'Escolha uma miniatura para comparar. Visualização temporária: não altera o deck, a edição da carta ou os preços.':'Escolha uma miniatura para comparar. Carta, edição, quantidade, funções e preços do deck permanecem os mesmos.'});
             grid=picker.createDiv({cls:'miau-decks-art-grid',attr:{'aria-label':'Impressões disponíveis'}});
             status=picker.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
             loadMore=picker.createEl('button',{text:'Mostrar mais artes',attr:{type:'button'}});
             loadMore.onclick=()=>{if(!current()||busy||saving||comparison)return;if(visible<results.length){visible=Math.min(visible+48,results.length);render();return;}if(more&&source<5){visible+=48;return load(source+1);}};
             const actions=picker.createDiv({cls:'miau-decks-art-actions'});
-            reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});reset.onclick=()=>save(null);
-            cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}});cancel.onclick=()=>modal.close();
+            if(!readOnly){reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});reset.onclick=()=>save(null);}
+            cancel=actions.createEl('button',{text:readOnly?'Fechar artes':'Cancelar',attr:{type:'button'}});cancel.onclick=()=>modal.close();
             picker.onkeydown=e=>{if(e.key==='Escape'&&saving){e.preventDefault();e.stopPropagation?.();}};
             modal.modalEl?.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
             render();cancel.focus?.();load(1);
         };
-        modal.open();
+        modal.open();return modal;
     }
     renderPrice(root,c,provider,title){
         const box=root.createDiv({cls:'miau-decks-price'}),key=quoteKey(provider,c);
@@ -1828,7 +1844,7 @@ class DeckAnalysisModal extends S.Modal {
         const close=dialog.createEl('button',{text:'Fechar detalhes'});close.disabled=!!this.additionBusy;const done=()=>{if(this.additionBusy)return;this.cancelAddition();this.improvementDetail=null;this.render();};close.onclick=done;dialog.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();done();}};
         dialog.createEl('h3',{text:card.name});
         const body=dialog.createDiv({cls:'miau-decks-improvements-detail-body'});
-        const image=visualFaces(null,card,'large')[0];if(image){const preview=body.createEl('button',{cls:'miau-decks-improvements-image-zoom',attr:{type:'button','aria-label':'Ampliar '+card.name}});preview.createEl('img',{attr:{src:image.url,alt:image.name}});preview.onclick=()=>openCardZoom(this.app,card,null,preview);}
+        const image=visualFaces(null,card,'large')[0];if(image){const preview=body.createEl('button',{cls:'miau-decks-improvements-image-zoom',attr:{type:'button','aria-label':'Ampliar '+card.name}});preview.createEl('img',{attr:{src:image.url,alt:image.name}});preview.onclick=()=>openCardZoom(this.app,card,null,preview,null,this.getImprovementData?.()?.previewArts);}
         const info=body.createDiv();info.createEl('p',{text:card.type_line||''});renderSuggestionRoles(info,card);info.createEl('p',{cls:'miau-decks-oracle',text:oracleText(card)||'Texto Oracle indisponível.'});info.createEl('p',{text:improvementPriceLabel(card,rate)});
         const sf=safeUrl(card.scryfall_uri,['scryfall.com']);if(sf)info.createEl('a',{text:'Conferir no Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});renderLigaCardLink(info,card);
         this.renderSuggestionAddition(dialog,card);
@@ -1876,7 +1892,7 @@ class DeckAnalysisModal extends S.Modal {
                 const choose=b.createEl('button',{cls:'miau-decks-suggestion-swap-choice',text:item.row.name+' · '+item.row.count+'× · '+(cached?.type_line||'Deck principal')+(item.shared.length?' · mesma função: '+item.shared.map(k=>ROLE_NAMES[k]).join(', '):''),attr:{'aria-pressed':String(state.removeKey===item.key)}});choose.dataset.swapKey=item.key;choose.onclick=()=>{state.removeKey=item.key;renderChoices();for(const button of list.querySelectorAll('.miau-decks-suggestion-swap-choice'))if(button.dataset.swapKey===item.key)button.focus?.();};
                 const view=b.createEl('button',{cls:'miau-decks-swap-preview',attr:{'aria-label':'Ampliar '+item.row.name}});
                 if(faces[0]?.url)view.createEl('img',{attr:{src:faces[0].url,alt:item.row.name,loading:'lazy'}});else view.setText('Sem imagem');
-                view.onclick=()=>openCardZoom(this.app,cached||{name:item.row.name},item.row,view);
+                view.onclick=()=>openCardZoom(this.app,cached||{name:item.row.name},item.row,view,null,data.previewArts);
             }
             if(!filtered.length)list.createEl('p',{text:'Nenhuma carta corresponde à pesquisa.'});
             if(pages>1){const nav=list.createDiv({cls:'miau-decks-role-pagination'});const prev=nav.createEl('button',{text:'Anterior'});prev.disabled=!state.page;prev.onclick=()=>{state.page--;renderChoices();};nav.createSpan({text:'Página '+(state.page+1)+' / '+pages});const next=nav.createEl('button',{text:'Próxima'});next.disabled=state.page>=pages-1;next.onclick=()=>{state.page++;renderChoices();};}
@@ -1921,7 +1937,7 @@ class LooseCardAdditionModal extends DeckAnalysisModal {
     constructor(app,parent,epoch,deck,card,forceSwap,trigger){
         const view=parent.view,rows=deck.cards,deckName=deck.name;
         const current=()=>parent.current(epoch)&&view.plugin.getActiveDeck()===deck&&deck.name===deckName&&view.deck===rows&&deck.cards===rows;
-        super(app,()=>({}),()=>null,async()=>{},()=>current()?{rows,cache:view.cache,prepareAddition:(candidate,removeKey,swap)=>current()?view.prepareSuggestionAddition(deck,candidate,removeKey,swap):{error:'O deck ou a busca mudou.'},saveAddition:confirmation=>current()?view.saveSuggestionAddition(confirmation):false}:null);
+        super(app,()=>({}),()=>null,async()=>{},()=>current()?{rows,cache:view.cache,prepareAddition:(candidate,removeKey,swap)=>current()?view.prepareSuggestionAddition(deck,candidate,removeKey,swap):{error:'O deck ou a busca mudou.'},saveAddition:confirmation=>current()?view.saveSuggestionAddition(confirmation):false,previewArts:(...args)=>view.previewArts(...args)}:null);
         this.parent=parent;this.searchEpoch=epoch;this.deckName=deckName;this.card=card;this.forceSwap=forceSwap;this.trigger=trigger;this.contextCurrent=current;
     }
     onOpen(){
@@ -1981,16 +1997,24 @@ class CardRolesModal extends S.Modal {
     onClose(){this.contentEl.empty();}
 }
 class CardZoomModal extends S.Modal {
-    constructor(app,card,row=null,trigger=null,onViewDetails=null){super(app);this.card=card;this.row=row;this.trigger=trigger;this.onViewDetails=onViewDetails;}
+    constructor(app,card,row=null,trigger=null,onViewDetails=null,onArts=null){super(app);this.card=card;this.row=row;this.trigger=trigger;this.onViewDetails=onViewDetails;this.onArts=onArts;this.closed=false;this.artsModal=null;}
     onOpen(){
         const root=this.contentEl;root.empty();root.addClass('miau-decks-zoom-modal');root.createEl('h2',{text:this.card.name});
         if(this.row&&this.trigger?.classList?.contains('miau-decks-stack-card'))root.createEl('p',{cls:'miau-decks-stack-zoom-meta',text:this.row.count+'× · Tenho '+owned(this.row)+'/'+this.row.count+(this.row.note?' · Comentário disponível na ficha':'')});
-        const faces=visualFaces(this.row,this.card,'large');
-        for(const f of faces){const image=root.createEl('img',{attr:{alt:f.name,src:f.url}});attachArtworkCopy(image,f.url);const copy=root.createEl('button',{text:'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+f.name}});copy.onclick=()=>copyDisplayedArtwork(image,f.url);}
+        const faces=visualFaces(this.row,this.card,'large'),images=[];
+        for(const f of faces){const image=root.createEl('img',{attr:{alt:f.name,src:f.url}});attachArtworkCopy(image,f.url);images.push({image,face:f});}
         if(!faces.length)root.createEl('p',{text:'Imagem indisponível.'});
-        const links=root.createDiv({cls:'miau-decks-zoom-links'});renderLigaCardLink(links,this.card);if(this.onViewDetails)links.createEl('button',{text:'Ver ficha',attr:{type:'button'}}).onclick=()=>{const action=this.onViewDetails;this.close();action();};links.createEl('button',{text:'Fechar visualização',attr:{type:'button'}}).onclick=()=>this.close();
+        const links=root.createDiv({cls:'miau-decks-zoom-links',attr:{role:'group','aria-label':'Ações da carta'}});
+        for(const [i,{image,face}] of images.entries()){const copy=links.createEl('button',{text:images.length>1?(i?'Copiar verso':'Copiar frente'):'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+face.name}});copy.onclick=()=>copyDisplayedArtwork(image,face.url);}
+        renderLigaCardLink(links,this.card);
+        if(typeof this.onArts==='function'&&confirmedPrintSearch(this.card)){
+            const arts=links.createEl('button',{text:'Outras artes',attr:{type:'button'}});
+            arts.onclick=()=>{if(this.closed||!arts.isConnected)return;const gallery=this.onArts(this.card,arts,this,()=>!this.closed&&root.isConnected&&(typeof this.modalEl?.open!=='boolean'||this.modalEl.open));if(gallery)this.artsModal=gallery;};
+        }
+        if(this.onViewDetails)links.createEl('button',{text:'Ver ficha',attr:{type:'button'}}).onclick=()=>{const action=this.onViewDetails;this.close();action();};
+        links.createEl('button',{text:'Fechar visualização',attr:{type:'button'}}).onclick=()=>this.close();
     }
-    onClose(){this.contentEl.empty();if(this.trigger?.isConnected)this.trigger.focus?.();}
+    onClose(){this.closed=true;this.artsModal?.close();this.artsModal=null;this.contentEl.empty();if(this.trigger?.isConnected)this.trigger.focus?.();}
 }
 class RemoveCardModal extends S.Modal {
     constructor(app,deckName,row,onConfirm,trigger,restoreFocus=null){super(app);this.deckName=deckName;this.row=row;this.onConfirm=onConfirm;this.trigger=trigger;this.restoreFocus=restoreFocus;this.count=row.count;this.saving=false;}
