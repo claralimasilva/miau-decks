@@ -1,10 +1,18 @@
-# Miau Decks 0.3.20
+# Miau Decks 0.3.21
 
 **Desenvolvido por: Clara Cavalcante**
 
+## Versão 0.3.21
+
+- Busca de cartas avulsas, comparação de impressões em grade e ampliação em popup, com cópia da arte em PNG.
+- Visualização Grade/Pilha, categorias de funções automáticas ampliadas, remoção e troca de cartas com confirmação, inclusive inclusão pela busca avulsa.
+- Links de carta nos quadros MYP Cards e LigaMagic, preservando cotações; melhorias de foco/fechamento e destaque da busca de melhorias.
+- Exportação/importação TXT e JSON no cabeçalho da extensão, com anexo TXT e proteção dos decks existentes. TXT não inclui informações adicionais do backup.
+- Mesmo plugin, extensão, identidade de listagem e permissões; sem ativar sincronização.
+
 ## Versão 0.3.20
 
-A edição estável do Miau Decks mantém o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
+A edição anterior do Miau Decks manteve o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
 
 ## Procurar cartas avulsas
 
