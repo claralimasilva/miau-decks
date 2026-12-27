@@ -214,31 +214,36 @@ class Setting {
 const icons = { 'chart-no-axes-column': '▥', 'message-circle': '▤' };
 
 class Menu {
+  constructor() { this.items = []; }
   addItem(configure) {
+    const entry = {};
     const control = {
-      setTitle: title => { this.title = title; return control; },
+      setTitle: title => { entry.title = title; return control; },
       setIcon: () => control,
-      onClick: action => { this.action = action; return control; },
+      onClick: action => { entry.action = action; return control; },
     };
     configure(control);
+    if (entry.title && typeof entry.action === 'function') this.items.push(entry);
   }
   showAtMouseEvent(event) {
-    document.querySelector('.browser-menu')?.hidePopover();
+    if (!this.items.length) return;
+    document.querySelector('.browser-menu:popover-open')?.hidePopover();
     const container = event.target?.closest?.('dialog[open]') || document.body;
     const menu = container.createDiv({ cls: 'browser-menu', attr: { popover: 'auto' } });
-    const button = menu.createEl('button', { text: this.title });
+    let first;
+    for (const entry of this.items) {
+      const button = menu.createEl('button', { text: entry.title, attr: { type: 'button' } });
+      first ||= button;
+      button.onclick = () => { menu.hidePopover(); entry.action(); };
+    }
     menu.addEventListener('toggle', change => {
       if (change.newState === 'closed') menu.remove();
     });
-    button.onclick = () => {
-      menu.hidePopover();
-      this.action();
-    };
     menu.showPopover();
     const bounds = menu.getBoundingClientRect();
     menu.style.left = Math.max(0, Math.min(event.clientX, innerWidth - bounds.width)) + 'px';
     menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - bounds.height)) + 'px';
-    button.focus();
+    first?.focus();
   }
 }
 

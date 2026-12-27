@@ -501,6 +501,14 @@ function planSuggestionAddition(rows,cache,card,removeKey=null){
     if(!selected)return {error:'Escolha uma carta única do deck principal; comandante e sideboard não podem sair.'};
     return {total,card,remove:selected.row,choices};
 }
+function directRemovalRows(rows,row,amount){
+    if(!Array.isArray(rows)||rows.some(r=>!r||typeof r.name!=='string')||!row||!rows.includes(row)||rows.filter(r=>rowKey(r)===rowKey(row)).length!==1)return null;
+    if(row.board==='Commander'||!['Main','Sideboard'].includes(row.board||'Main')||!Number.isSafeInteger(row.count)||row.count<1||(amount!==1&&amount!==row.count))return null;
+    const next=rows.slice(),index=next.indexOf(row);
+    if(amount===row.count)next.splice(index,1);
+    else next[index]={...row,count:row.count-amount,...(Object.prototype.hasOwnProperty.call(row,'owned')?{owned:Math.min(owned(row),row.count-amount)}:{})};
+    return next;
+}
 function suggestionAdditionRows(rows,plan){
     const result=rows.slice(),removed=plan.remove;
     if(removed){
@@ -707,6 +715,8 @@ class MiauDecksView extends obsidian_1.ItemView {
         const deleteBtn = toolbar.createEl('button', { text: 'Excluir' });
         deleteBtn.disabled = !active || this.plugin.decks.length <= 1;
         deleteBtn.onclick = () => this.deleteDeck();
+        const undoBtn=toolbar.createEl('button',{cls:'miau-decks-undo-change',text:'Desfazer última alteração',attr:{type:'button'}});
+        undoBtn.hidden=!this.canUndoSuggestion(active);undoBtn.onclick=()=>{const deck=this.plugin.getActiveDeck();if(deck)this.undoSuggestion(deck);};
         const importBtn = toolbar.createEl('button', { text: 'Importar deck' });
         importBtn.onclick = () => {
             const modal = new ImportModal(this.app, text => this.importText(text));
@@ -793,6 +803,38 @@ class MiauDecksView extends obsidian_1.ItemView {
         if(plan.error||plan.needsSwap)return plan;
         return {view:this,deck,rows,refs:[...rows],snapshot:snapshotRows(rows),card,cardSnapshot:JSON.stringify(card),removeKey,plan,used:false};
     }
+    openRemoveCard(row,trigger){
+        const deck=this.plugin.getActiveDeck(),rows=this.deck;
+        if(row?.board==='Commander'){new S.Notice('Desmarque a carta como comandante antes de removê-la.');return;}
+        if(!deck||deck.cards!==rows||this.savingSuggestion||this.savingCommanders||this.savingArt||!directRemovalRows(rows,row,1)){new S.Notice('A carta ou o deck mudou. Abra novamente.');return;}
+        const confirmation={deck,deckName:deck.name,rows,refs:[...rows],snapshot:snapshotRows(rows),row,used:false};
+        new RemoveCardModal(this.app,deck.name,row,amount=>this.saveDirectRemoval(confirmation,amount),trigger,()=>{const tile=Array.from(this.contentEl.querySelectorAll('.miau-decks-card-tile')).find(t=>t.dataset.rowKey===rowKey(row));(tile||this.contentEl.querySelector('.miau-decks-undo-change'))?.focus?.();}).open();
+    }
+    async saveDirectRemoval(confirmation,amount){
+        if(!confirmation||confirmation.used||this.savingSuggestion||this.savingCommanders||this.savingArt)return false;
+        confirmation.used=true;
+        const {deck,deckName,rows,refs,snapshot,row}=confirmation;
+        if(this.plugin.getActiveDeck()!==deck||deck.name!==deckName||this.deck!==rows||deck.cards!==rows||rows.length!==refs.length||rows.some((r,i)=>r!==refs[i])||snapshotRows(rows)!==snapshot){new S.Notice('O deck ou a carta mudou. Abra novamente.');return false;}
+        const next=directRemovalRows(rows,row,amount);
+        if(!next){new S.Notice('Não foi possível remover esta carta com segurança.');return false;}
+        const previousUndo=this.suggestionUndo,nextSnapshot=snapshotRows(next),nextRefs=[...next];
+        this.savingSuggestion=true;
+        try{deck.cards=next;this.deck=next;await this.plugin.persistDecks();this.suggestionUndo={deck,before:rows,after:next,afterRefs:nextRefs,afterSnapshot:nextSnapshot,beforeSnapshot:snapshot};}
+        catch(_){if(deck.cards===next)deck.cards=rows;if(this.deck===next)this.deck=rows;this.suggestionUndo=previousUndo;new S.Notice('Não foi possível salvar. A lista anterior foi preservada.');return false;}
+        finally{this.savingSuggestion=false;}
+        if(this.plugin.getActiveDeck()===deck&&this.deck===deck.cards){
+            if(this.selectedRow===row){
+                const remaining=next.find(r=>rowKey(r)===rowKey(row));
+                if(remaining){this.selectedRow=remaining;const host=this.contentEl.querySelector('.miau-decks-comparison-host');if(host)this.renderComparison(host);}
+                else{this.resetSelection();const detail=this.contentEl.querySelector('.miau-decks-detail');if(detail){detail.empty();this.renderDetail(detail);}}
+            }
+            this.refreshListPresentation();
+            const total=next.reduce((n,r)=>n+r.count,0),have=next.reduce((n,r)=>n+owned(r),0);
+            this.contentEl.querySelector('.miau-decks-collection-total')?.setText(have+'/'+total+' na coleção · '+(total-have)+' faltam');
+            const undo=this.contentEl.querySelector('.miau-decks-undo-change');if(undo)undo.hidden=!this.canUndoSuggestion(deck);
+        }
+        new S.Notice(amount+' carta(s) removida(s) do deck.');return true;
+    }
     async saveSuggestionAddition(confirmation){
         if(!confirmation||confirmation.view!==this||confirmation.used||this.savingCommanders||this.savingSuggestion)return false;
         confirmation.used=true;
@@ -827,7 +869,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         catch(_){if(deck.cards===u.before)deck.cards=u.after;if(this.deck===u.before)this.deck=u.after;new S.Notice('Não foi possível desfazer. A lista atual foi preservada.');return false;}
         finally{this.savingSuggestion=false;}
         if(this.plugin.getActiveDeck()===deck&&this.deck===deck.cards){this.resetSelection();this.render();}
-        new S.Notice('Última inclusão ou troca desfeita.');return true;
+        new S.Notice('Última alteração desfeita.');return true;
     }
 
     async switchDeck(id) {
@@ -964,7 +1006,7 @@ class MiauDecksView extends obsidian_1.ItemView {
             heading.createSpan({cls:'miau-decks-stack-meta',text:card.count+'× · Tenho '+owned(card)+'/'+card.count+(card.note?' · Comentário':'')});
             tile.onclick=()=>openCardZoom(this.app,cached||{name:card.name},card,tile,()=>{if(this.plugin.getActiveDeck()?.cards===this.deck&&this.deck.includes(card)&&this.deck.filter(row=>rowKey(row)===rowKey(card)).length===1)this.selectRow(card);});
         }else tile.onclick=()=>this.selectRow(card);
-        tile.oncontextmenu=e=>{if(!S.Menu||card.board==='Sideboard')return;e.preventDefault();const menu=new S.Menu();menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Alterar comandantes':'Definir como comandante');item.setIcon?.('crown');item.onClick(()=>this.openCommanderSelection(card));});menu.showAtMouseEvent(e);};
+        tile.oncontextmenu=e=>{if(!S.Menu)return;e.preventDefault();const menu=new S.Menu();if(card.board!=='Sideboard')menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Alterar comandantes':'Definir como comandante');item.setIcon?.('crown');item.onClick(()=>this.openCommanderSelection(card));});menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Remover do deck (desmarque comandante primeiro)':'Remover do deck');item.setIcon?.('trash');item.onClick(()=>this.openRemoveCard(card,tile));});menu.showAtMouseEvent(e);};
     }
     renderDetail(root) {
         if(!this.selected){root.createDiv({cls:'miau-decks-empty',text:'Clique em uma carta para abrir a ficha.'});return;}
@@ -1008,6 +1050,9 @@ class MiauDecksView extends obsidian_1.ItemView {
             note.onclick=()=>new CardNoteModal(this.app,row,async value=>{row.note=value;await this.saveRow(row);}).open();
             const rolesBtn=actions.createEl('button',{text:'Funções',attr:{title:'Editar funções desta carta no deck','aria-label':'Editar funções da carta'}});rolesBtn.onclick=()=>new CardRolesModal(this.app,row,c,async value=>{if(value===null)delete row.functions;else row.functions=sanitizeRoles(value);await this.saveRow(row);}).open();
             if(row.board!=='Sideboard'&&(row.board==='Commander'||commanderEligible(c)||background(c))){const commanderBtn=actions.createEl('button',{text:row.board==='Commander'?'Alterar comandantes':'Definir comandante'});commanderBtn.onclick=()=>this.openCommanderSelection(row);}
+            const remove=actions.createEl('button',{text:'Remover do deck',attr:{type:'button',title:row.board==='Commander'?'Desmarque como comandante primeiro':'Remover cópias com confirmação'}});
+            remove.disabled=row.board==='Commander';remove.onclick=()=>this.openRemoveCard(row,remove);
+            if(row.board==='Commander')actions.createEl('small',{text:'Para remover, desmarque a carta como comandante primeiro.'});
             const tags=assignedRoles(row,c);if(tags.length){const tagBox=right.createDiv({cls:'miau-decks-role-tags',attr:{title:Array.isArray(row.functions)?'Funções personalizadas':'Sugestões automáticas; clique em Funções para ajustar'}});for(const k of tags)tagBox.createSpan({text:ROLE_NAMES[k]});}
             if(row.note)right.createDiv({cls:'miau-decks-note-preview',text:row.note});
         }else renderSuggestionRoles(right,c);
@@ -1443,7 +1488,7 @@ class DeckAnalysisModal extends S.Modal {
         const controls=layout.createDiv({cls:'miau-decks-analysis-panel miau-decks-improvements-controls'});
         const results=layout.createDiv({cls:'miau-decks-analysis-panel'});
         controls.createEl('h3',{text:'Comandante e lacunas'});
-        if(data.canUndoSuggestion?.()){const undo=controls.createEl('button',{text:'Desfazer última inclusão/troca'});undo.onclick=async()=>{undo.disabled=true;try{await data.undoSuggestion();}finally{if(!this.closed)this.render();}};controls.createEl('small',{text:'Desfazer restaura a lista anterior nesta sessão, inclusive notas e coleção.'});}
+        if(data.canUndoSuggestion?.()){const undo=controls.createEl('button',{text:'Desfazer última alteração'});undo.onclick=async()=>{undo.disabled=true;try{await data.undoSuggestion();}finally{if(!this.closed)this.render();}};controls.createEl('small',{text:'Desfazer restaura a lista anterior nesta sessão, inclusive notas e coleção.'});}
         if(this.improvementConfirmation){
             renderCommanderConfirmation(controls,this.improvementConfirmation,()=>{if(this.improvementConfirmBusy)return;this.improvementConfirmation.used=true;this.improvementConfirmation=null;this.render();},async()=>{if(this.improvementConfirmBusy||!this.improvementConfirmation)return;const confirmation=this.improvementConfirmation;this.improvementConfirmBusy=true;this.render();let saved=false;try{saved=await data.saveCommanders(confirmation);}catch(_){}finally{this.improvementConfirmBusy=false;}this.improvementConfirmation=null;if(saved){this.improvementSelection=['',''];this.clearImprovements();}if(!this.closed)this.render();},this.improvementConfirmBusy);
             results.createEl('p',{text:'Confira a alteração de comandante antes de continuar.'});return;
@@ -1657,6 +1702,31 @@ class CardZoomModal extends S.Modal {
         const links=root.createDiv({cls:'miau-decks-zoom-links'});renderLigaCardLink(links,this.card);if(this.onViewDetails)links.createEl('button',{text:'Ver ficha',attr:{type:'button'}}).onclick=()=>{const action=this.onViewDetails;this.close();action();};links.createEl('button',{text:'Fechar visualização',attr:{type:'button'}}).onclick=()=>this.close();
     }
     onClose(){this.contentEl.empty();if(this.trigger?.isConnected)this.trigger.focus?.();}
+}
+class RemoveCardModal extends S.Modal {
+    constructor(app,deckName,row,onConfirm,trigger,restoreFocus=null){super(app);this.deckName=deckName;this.row=row;this.onConfirm=onConfirm;this.trigger=trigger;this.restoreFocus=restoreFocus;this.count=row.count;this.saving=false;}
+    onOpen(){
+        const root=this.contentEl;root.empty();root.addClass('miau-decks-remove-card');root.createEl('h2',{text:'Remover do deck'});
+        root.createEl('p',{text:this.row.name+' · '+this.deckName+' · '+(this.row.board==='Sideboard'?'Sideboard':'Deck principal')+' · '+this.count+' cópia(s)'});
+        let amount=1;
+        if(this.count>1){
+            const label=root.createEl('label',{text:'Quantidade a remover'});
+            const select=label.createEl('select',{attr:{'aria-label':'Quantidade a remover'}});
+            select.createEl('option',{text:'Uma cópia',value:'1'});select.createEl('option',{text:'Todas as '+this.count+' cópias',value:String(this.count)});
+            select.onchange=()=>{amount=Number(select.value);message.setText('Confirme a remoção de '+amount+' cópia(s).');};
+        }
+        const message=root.createEl('p',{text:'Confirme a remoção de 1 cópia.',attr:{role:'status'}});
+        const actions=root.createDiv({cls:'miau-decks-art-actions'});
+        const cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}}),confirm=actions.createEl('button',{text:'Confirmar remoção',attr:{type:'button'}});
+        const hostClose=this.close.bind(this);
+        this.close=()=>{if(!this.saving)hostClose();};
+        root.onkeydown=e=>{if(e.key==='Escape'&&this.saving){e.preventDefault();e.stopPropagation?.();}};
+        this.modalEl?.addEventListener('cancel',e=>{if(this.saving)e.preventDefault();});
+        cancel.onclick=()=>this.close();
+        confirm.onclick=async()=>{if(this.saving)return;this.saving=true;confirm.disabled=true;cancel.disabled=true;for(const select of root.querySelectorAll('select'))select.disabled=true;let ok=false;try{ok=await this.onConfirm(amount);}catch(_){ok=false;}finally{this.saving=false;}if(ok)this.close();else{message.setText('Remoção não efetuada. Feche e abra novamente.');cancel.disabled=false;}};
+        cancel.focus?.();
+    }
+    onClose(){this.contentEl.empty();if(this.trigger?.isConnected)this.trigger.focus?.();else this.restoreFocus?.();}
 }
 class CardNoteModal extends S.Modal {
     constructor(app,row,onSave){super(app);this.row=row;this.onSave=onSave;}
