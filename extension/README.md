@@ -1,8 +1,12 @@
-# Miau Decks 0.3.22 para Chrome e Brave
+# Miau Decks 0.3.23 para Chrome e Brave
 
 **Desenvolvido por Clara Cavalcante**
 
 Extensão estável Manifest V3 do Miau Decks. A versão de distribuição se identifica como **Miau Decks**. O botão da extensão abre o gerenciador em uma aba própria. Ao clicar de novo, a aba aberta volta ao primeiro plano. Se a aba for duplicada manualmente, apenas a primeira pode editar os decks.
+
+## Novidades da versão 0.3.23
+
+A Pilha acompanha a largura disponível ao redimensionar a ficha. O quadro Comandante e lacunas tem rolagem própria; os controles de moeda e valor aparecem apenas com Limitar preço marcado. O botão de comentário tem cantos arredondados, o botão da coleção distingue os estados marcado e desmarcado, Ajustes abre pela engrenagem e o link LigaMagic fica no fim das ações da carta ampliada. Os dados locais, as permissões e a listagem da loja permanecem os mesmos.
 
 ## Novidades da versão 0.3.22
 
@@ -43,7 +47,7 @@ Cofre, comandos, janela destacável, seletor de segredos, temas instalados e fon
 
 No primeiro uso, o aviso de privacidade exige aceite antes de ler decks ou chaves e iniciar consultas. Se você recusar, o gerenciador não será aberto; é possível rever o aviso. A [política de privacidade](PRIVACY.md) também fica no pacote em `privacy.html` e está acessível em Ajustes.
 
-O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). A versão 0.3.21 deve atualizar o mesmo item da [Chrome Web Store](https://chromewebstore.google.com/detail/cnbinjamhphejlildolmjigcnnhbogok), ID `cnbinjamhphejlildolmjigcnnhbogok`, sem criar outra listagem. Mantenha a visibilidade vigente até decisão expressa da proprietária. A versão estável só estará disponível na loja após validação e publicação; confira a versão publicada e a URL pública da política antes de enviar o pacote.
+O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). A versão 0.3.23 deve atualizar o mesmo item da [Chrome Web Store](https://chromewebstore.google.com/detail/cnbinjamhphejlildolmjigcnnhbogok), ID `cnbinjamhphejlildolmjigcnnhbogok`, sem criar outra listagem. Mantenha a visibilidade vigente até decisão expressa da proprietária. A versão estável só estará disponível na loja após validação e publicação; confira a versão publicada e a URL pública da política antes de enviar o pacote.
 
 ## Validação e licença
 
