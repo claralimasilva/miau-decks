@@ -138,8 +138,11 @@ async function testPilePresentation(plugin,view,doc,helpers){
     button('Pilha').onclick();
     assert.equal(button('Pilha').getAttribute('aria-pressed'),'true');
     assert.equal(doc.querySelectorAll('.miau-decks-stack-card').length,gridCount);
-    assert.deepEqual(Array.from(doc.querySelectorAll('.miau-decks-section-title')).map(x=>x.textContent),categories);
-    assert.ok(Array.from(doc.querySelectorAll('.miau-decks-card-pile')).every(stack=>stack.children.length<=8));
+    assert.deepEqual(Array.from(doc.querySelectorAll('.miau-decks-section-title')).map(x=>x.textContent).sort(),categories.sort());
+    const sections=Array.from(doc.querySelectorAll('.miau-decks-section'));
+    assert.equal(new Set(sections.map(section=>section.dataset.category)).size,sections.length);
+    assert.ok(sections.every(section=>section.querySelectorAll('.miau-decks-card-pile').length===1));
+    assert.ok(Array.from(doc.querySelectorAll('.miau-decks-card-pile')).some(stack=>stack.children.length>8),'single pile even for a large category');
     assert.ok(doc.querySelector('.miau-decks-stack-title').textContent);
     assert.match(doc.querySelector('.miau-decks-stack-meta').textContent,/Tenho/);
     const realArt=[...doc.querySelectorAll('.miau-decks-stack-card')].find(tile=>tile.querySelector('img').getAttribute('src'));
@@ -156,7 +159,8 @@ async function testPilePresentation(plugin,view,doc,helpers){
     if(realArt)assert.equal(realArt.querySelector('img').hidden,false);
     const css=fs.readFileSync(path.resolve(__dirname,'../styles.css'),'utf8');
     assert.match(css,/\.miau-decks-stack-heading\{display:none;\}/);
-    assert.match(css,/aspect-ratio:63\/88/);assert.match(css,/margin-top:calc\(max\(24px,var\(--miau-pile-step,34%\)\) - 139\.68254%\)/);
+    assert.match(css,/aspect-ratio:63\/88/);assert.match(css,/margin-top:calc\(var\(--miau-pile-step,27px\) - 139\.68254%\)/);
+    assert.match(css,/flex-direction:row;flex-wrap:nowrap/);assert.match(css,/--miau-pile-step:27px/);
     assert.match(css,/\.miau-decks-stack-card\.is-art-missing>\.miau-decks-stack-heading/);
     assert.strictEqual(doc.querySelector('.miau-decks-detail'),detail,'presentation must not rebuild details or query similar cards');
     const density=doc.querySelector('.miau-decks-pile-density');for(const option of density.querySelectorAll('option')){if(option.getAttribute('value')==='wide')option.setAttribute('selected','');else option.removeAttribute('selected');}assert.equal(density.value,'wide');density.onchange();

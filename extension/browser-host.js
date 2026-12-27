@@ -211,7 +211,20 @@ class Setting {
   }
 }
 
-const icons = { 'chart-no-axes-column': '▥', 'message-circle': '▤' };
+// Local SVG paths, not a font glyph or external icon dependency.
+const icons = {
+  'chart-no-axes-column': ['M8 20V10', 'M12 20V4', 'M16 20v-6', 'M4 20v-4', 'M20 20V7'],
+  'message-circle': ['M7 19.5 3.5 21l1.3-4.3A8.7 8.7 0 1 1 7 19.5Z'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 14h10l1-14', 'M10 10v7', 'M14 10v7'],
+};
+function drawIcon(element, icon) {
+  const paths = icons[icon]; if (!Array.isArray(paths)) return;
+  const doc = element.ownerDocument, ns = 'http://www.w3.org/2000/svg';
+  const svg = doc.createElementNS(ns, 'svg');
+  for (const [name,value] of Object.entries({viewBox:'0 0 24 24',width:'16',height:'16',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'})) svg.setAttribute(name,value);
+  for (const d of paths) { const path=doc.createElementNS(ns,'path'); path.setAttribute('d',d);svg.appendChild(path); }
+  element.appendChild(svg);
+}
 
 class Menu {
   constructor() { this.items = []; }
@@ -351,7 +364,6 @@ const browserHost = {
   Modal, Setting, Notice, Menu, requestUrl,
   setIcon(element, icon) {
     // Hide only the decorative glyph, never the labeled control containing it.
-    const glyph = icons[icon];
-    if (glyph) element.createSpan({ text: glyph, attr: { 'aria-hidden': 'true' } });
+    drawIcon(element, icon);
   },
 };
