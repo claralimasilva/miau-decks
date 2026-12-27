@@ -128,7 +128,7 @@ const COLOR_GROUPS=[['W','Branco'],['U','Azul'],['B','Preto'],['R','Vermelho'],[
 const COLOR_NAMES=Object.fromEntries(COLOR_GROUPS);
 const isLand=c=>/\bland\b/i.test((c?.type_line||'').split('—')[0]);
 const colorGroup=c=>{if(!c)return '?';if(isLand(c))return 'L';if(!Array.isArray(c.color_identity))return '?';const a=[...new Set(c.color_identity.filter(v=>['W','U','B','R','G'].includes(v)))];return a.length>1?'M':a[0]||'C';};
-const ROLE_DEFS=[['ramp','Ramp'],['draw','Compra de cartas'],['counter','Counterspell'],['removal','Remoção pontual'],['wipe','Limpeza de mesa'],['tutor','Tutor'],['protect','Proteção'],['recursion','Recursão'],['gravehate','Interação com cemitério'],['discard','Descarte'],['tokens','Fichas'],['burn','Dano direto'],['lifegain','Ganho de vida'],['wheel','Wheel / troca de mãos'],['cost','Redução de custo'],['stax','Stax / restrição'],['win','Combo / finalização']];
+const ROLE_DEFS=[['ramp','Ramp'],['draw','Compra de cartas'],['counter','Counterspell'],['removal','Remoção pontual'],['wipe','Limpeza de mesa'],['tutor','Tutor'],['protect','Proteção'],['recursion','Recursão'],['gravehate','Interação com cemitério'],['discard','Descarte'],['tokens','Fichas'],['burn','Dano direto'],['lifegain','Ganho de vida'],['wheel','Wheel / troca de mãos'],['cost','Redução de custo'],['stax','Stax / restrição'],['win','Vitória / finalização']];
 // Only legacy ROLE_DEFS are persisted in v1. Inferred roles may be calculated from Oracle data without changing backups.
 const AUTO_ONLY_ROLE_DEFS=[['evasion','Evasão'],['combat_control','Controle de combate'],['pump','Fortalecimento'],['copy','Cópia e duplicação'],['opponent_access','Jogar cartas adversárias'],['selection','Seleção']];
 const AUTO_ONLY_ROLE_KEYS=new Set(AUTO_ONLY_ROLE_DEFS.map(([key])=>key));
@@ -152,7 +152,7 @@ lifegain:['Ganha vida.','Healing Salve'],
 wheel:['Troca ou renova as mãos dos jogadores.','Wheel of Fortune'],
 cost:['Reduz o custo de outras mágicas ou habilidades. Desconto só na própria carta não conta.','Goblin Electromancer'],
 stax:['Limita ações ou recursos dos jogadores; depende do deck (manual).','Rule of Law'],
-win:['Vitória explícita no texto Oracle; outras peças de combo dependem do deck (manual).','—'],
+win:['Vitória explícita, inclusive condicionada, no texto Oracle; outras peças de combo dependem do deck (manual).','—'],
 evasion:['Evasão reconhecida pelo texto Oracle. Categoria automática nesta versão.','—'],
 combat_control:['Limita ataques, bloqueios ou o desvirar de criaturas. Categoria automática nesta versão.','—'],
 pump:['Fortalece criaturas com bônus ou marcadores positivos. Categoria automática nesta versão.','—'],
@@ -173,11 +173,23 @@ function autoRoles(c){
     const keyword='flying|shadow|menace|fear|intimidate|skulk|horsemanship|landwalk|islandwalk|swampwalk|mountainwalk|forestwalk|plainswalk';
     const evasive=new RegExp('^(?:'+keyword+')(?:\\s*,|\\s*$)|\\b(?:gains?|has|have) (?:'+keyword+')\\b');
 
+    // An actual resolving effect is different from damage mentioned in its condition.
+    const effect=part=>{
+        const trimmed=part.replace(/^\{[^}]+\}(?:[^:]{0,100}):\s*/,'').trim();
+        if(/^(?:when|whenever|if|at)\b/.test(trimmed)){const comma=trimmed.indexOf(',');return comma<0?'':trimmed.slice(comma+1).trim();}
+        return trimmed;
+    };
+    const damageTo=target=>rule(part=>{
+        const action=effect(part);
+        if(!action||/\b(?:prevent|would|can't|cannot|don't|doesn't|instead of)\b[^,;]{0,160}\bdeals?\b/.test(action))return false;
+        return new RegExp('\\bdeals?\\s+(?:[^.\\n]{1,90}\\s+damage|damage equal to [^.\\n]{1,180})\\s+to (?:'+target+')\\b').test(action);
+    });
+    const topChoice=rule(part=>/\b(?:look at|reveal) the top (?:\d+|one|two|three|four|five|x|that many) cards? of your library\b/.test(effect(part)))&&rule(part=>/\b(?:you may |you can )?(?:choose (?:one|two|a card) (?:of them|from among them)|put (?:one|two|a card|any number) of them (?:into|in) your hand|put (?:any number|the rest|the others) of them on the bottom of your library)\b/.test(effect(part)));
     const tags=[];const add=(k,match)=>{if(match)tags.push(k);};
     add('ramp',/\badd\s+(?:\{[^}]+\}|(?:one|two|three|four|five|six|an amount of|x) mana|one mana of any color|mana of any color|an additional \{)/.test(t)||/search your library for[^.\n]*(?:land|forest|island|mountain|swamp|plains)[^.\n]*(?:onto|to) the battlefield/.test(t)||/play an additional land|untap (?:all|up to (?:two|three|four)|two|three|four) (?:target )?lands|create[^.\n]*treasure token/.test(t));
     add('draw',/\bdraws? (?:a|one|two|three|four|five|six|seven|eight|nine|x|that many|a number of) cards?\b|\bdraws? cards? equal to\b/.test(t)&&!/^(?:target opponent|each opponent) draws?[^.]*\.?$/.test(t));
     add('counter',/\bcounter\s+(?:target|up to (?:one|two|three|x) target|that|the)\s+(?:[^.\n]{0,55}\s+)?spell\b/.test(t));
-    add('removal',/\b(?:destroy|exile|return|bounce)\s+(?:up to (?:one|two|three|x) )?target\s+[^.\n]{0,65}\b(?:creature|artifact|enchantment|planeswalker|battle|permanent|land)s?\b/.test(t)&&!/(?:return|exile) target [^.\n]+ you control[^.\n]*(?:to its owner's hand|return)|(?:return|exile) target [^.\n]+ card[^.\n]*from[^.\n]*graveyard/.test(t)||/\btarget (?:creature|planeswalker)[^.\n]*gets -\d+\/-\d+/.test(t)||/\b(?:target (?:opponent|player)|each player|each opponent) sacrifices (?:a|one|two) (?:creature|permanent|artifact|enchantment|planeswalker)/.test(t));
+    add('removal',/\b(?:destroy|exile|return|bounce)\s+(?:up to (?:one|two|three|x) )?target\s+[^.\n]{0,65}\b(?:creature|artifact|enchantment|planeswalker|battle|permanent|land)s?\b/.test(t)&&!/(?:return|exile) target [^.\n]+ you control[^.\n]*(?:to its owner's hand|return)|(?:return|exile) target [^.\n]+ card[^.\n]*from[^.\n]*graveyard/.test(t)||/\btarget (?:creature|planeswalker)[^.\n]*gets -\d+\/-\d+/.test(t)||/\b(?:target (?:opponent|player)|each player|each opponent) sacrifices (?:a|one|two) (?:creature|permanent|artifact|enchantment|planeswalker)/.test(t)||damageTo('any target|target (?:creature|planeswalker)|up to (?:one|two|three) target (?:creatures?|planeswalkers?)'));
     add('wipe',/\b(?:destroy|exile|return) (?:all|each|every) [^.\n]{0,50}\b(?:creatures?|artifacts?|enchantments?|permanents?|planeswalkers?|lands?)\b/.test(t)||/all creatures[^.\n]*get -\d+\/-\d+|deals? [^.\n]+ damage to (?:each|all) creatures?\b|each player sacrifices (?:all|each|every) [^.\n]*permanents/.test(t));
     add('tutor',/search your library for/.test(t)&&!(/search your library for[^.\n]*(?:land|forest|island|mountain|swamp|plains)[^.\n]*(?:onto|to) the battlefield/.test(t)&&!/search your library for[^.\n]*(?:nonland|creature|artifact|enchantment|planeswalker)/.test(t)));
     add('protect',/\b(?:hexproof|shroud|indestructible|ward)\b/.test(t)||/protection from|phase out|prevent all damage that would be dealt to/.test(t)||rule(part=>/\bregenerate (?:target |this |that )?(?:creature|permanent|it|[a-z][a-z'-]*(?: [a-z][a-z'-]*){0,5})\b/.test(part)&&! /\b(?:can't|cannot|don't|doesn't) regenerate\b/.test(part)));
@@ -185,19 +197,19 @@ function autoRoles(c){
     add('gravehate',/exile (?:all|target|up to (?:one|two|x) target|any number of target)[^.\n]*cards? (?:from|in) [^.\n]*graveyard|exile (?:target player's|all) graveyards?|cards in graveyards? can't/.test(t)||rule(part=>/\b(?:card|cards) (?:would be|that would be) put into (?:an|any|each|your) opponent'?s?'? graveyard\b[^.\n]*\b(?:exile (?:it|them) instead|instead exile (?:it|them))\b/.test(part)));
     add('discard',/\b(?:target opponent|each opponent|all opponents|each player|target player) discards? (?:a|one|two|three|their|x)\b/.test(t));
     add('tokens',/\bcreate(?:s)?\s+[^.\n]{0,100}\btoken(?:s)?\b/.test(t));
-    add('burn',/\bdeals? [^.\n]{0,65} damage to (?:any target|target player|target opponent|each opponent|each player)|\b(?:target opponent|each opponent) loses? [^.\n]* life/.test(t)||rule(part=>/\bdeals? damage equal to [^.\n]{1,180} to (?:any target|target player|target opponent|each opponent|each player)\b/.test(part)));
+    add('burn',damageTo('any target|target player|target opponent|each opponent|each player')||rule(part=>/\b(?:target opponent|each opponent) loses? [^.\n]* life/.test(effect(part))));
     add('lifegain',/\b(?:you gain|gain) (?:\d+|x|that much|life equal to)[^.\n]*life|\blifelink\b/.test(t));
     add('wheel',/\b(?:each player|all players|target player|each opponent)[^.\n]*discard[^.\n]*(?:hand|hands)[^.\n]*draw|discard[^.\n]*hand[^.\n]*then draw|shuffle[^.\n]*hand[^.\n]*into[^.\n]*library[^.\n]*draw/.test(t));
     add('cost',t.split(/[.\n]+/).some(part=>!/\bthis (?:spell|ability)\b[^.]*\bcosts?\b/.test(part)&&/(?:spells?[^.]*costs?\s+[^.]*less to cast|abilities[^.]*cost[^.]*less to activate)/.test(part)));
     add('evasion',rule(part=>!/\b(?:opponents? controls?|target opponent|lose[sn]?|without)\b/.test(part)&&(evasive.test(part)||/\b(?:this creature|[\w'-]+ creature|creatures you control|target creature|it) (?:can't|cannot) be blocked\b/.test(part))));
     add('combat_control',rule(part=>!/\b(?:untap|you control)\b/.test(part)&&/\btap (?:up to (?:one|two|three|x) )?target (?:creature|permanent)\b/.test(part)||/\b(?:doesn't|don't) untap during (?:its|their|that player's) (?:controller's )?(?:next )?untap step\b|\b(?:target creature|creatures? (?:your )?opponents? control|that creature|it) (?:can't|cannot) (?:attack|block)\b/.test(part)));
-    add('pump',rule(part=>!/\b(?:remove|removed|opponents? control|target opponent|loses?)\b/.test(part)&&/\b(?:gets?|gain[sn]?) \+(?:\d+|x)\/\+(?:\d+|x)\b|\bput (?:a|one|two|three|x|that many) \+1\/\+1 counters? on\b/.test(part)));
+    add('pump',rule(part=>!/\b(?:remove|removed|opponents? control|target opponent|loses?)\b/.test(part)&&/\b(?:gets?|gain[sn]?) \+(?:\d+|x)\/\+(?:\d+|x)\b|\bput (?:a|one|two|three|x|that many) \+1\/\+1 counters? on\b/.test(part))||rule(part=>/^(?:exalted|prowess)(?:\s*,|\s*$)|^(?:[a-z]+,\s*){1,5}(?:exalted|prowess)(?:\s*,|\s*$)/.test(part)));
     add('copy',rule(part=>!/\b(?:can't|cannot|don't|doesn't) copy\b/.test(part)&&/\bcopy (?:target |that |this |the )?(?:spell|ability|permanent|creature|artifact|enchantment|token|instant|sorcery)\b|\bcopy (?:it|that spell)\b|\b(?:token|tokens) (?:that's|that are|that is) a cop(?:y|ies) of\b|\b(?:triggers?|triggered) (?:an|one) additional time\b/.test(part)));
     const cast=rule(part=>/\b(?:you may|you can) (?:play|cast)\b/.test(part)&&!/\b(?:can't|cannot|don't) (?:play|cast)\b/.test(part));
     const opponentSource=rule(part=>/\b(?:exile|exiles?)\b[^.\n]{0,180}\b(?:opponent's|opponents'|each opponent|an opponent|target opponent)\b[^.\n]{0,100}\b(?:library|hand|graveyard|card)\b|\b(?:card|cards) (?:an|each|target) opponent owns\b[^.\n]{0,120}\bexile\b|\bexiled (?:card|cards) (?:an|each|target) opponent owns\b/.test(part));
     const opponentCast=rule(part=>/\b(?:you may|you can) (?:play|cast)\b[^.\n]{0,150}\b(?:opponent's|opponents'|an opponent|target opponent)\b[^.\n]{0,120}\b(?:library|hand|graveyard|card)\b/.test(part));
     add('opponent_access',opponentCast||(cast&&opponentSource&&rule(part=>/\b(?:exiled (?:with|by|card|cards)|(?:that|those) (?:card|cards)|cards? exiled)\b/.test(part))));
-    add('selection',rule(part=>!/\b(?:whenever|if|can't|cannot|don't|opponent)\b[^.\n]{0,60}\b(?:scry|surveil)\b/.test(part)&&/(?:^|[:;,]\s*|\b(?:then|you may|you)\s+)(?:scry|surveil) (?:\d+|x|that many)\b/.test(part)));
+    add('selection',rule(part=>!/\b(?:whenever|if|can't|cannot|don't|opponent)\b[^.\n]{0,60}\b(?:scry|surveil)\b/.test(part)&&/(?:^|[:;,]\s*|\b(?:then|you may|you)\s+)(?:scry|surveil) (?:\d+|x|that many)\b/.test(part))||topChoice);
     add('win',rule(part=>/\byou win the game\b/.test(part)&&!/\b(?:would|can't|cannot|don't|doesn't) (?:cause |let )?you win the game\b/.test(part)));
     // Stax and other combo conditions remain manual.
     return tags;
