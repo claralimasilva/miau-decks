@@ -992,7 +992,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await removalMenu.getByRole('button',{name:'Definir como comandante',exact:true}).waitFor();
     await removalMenu.getByRole('button',{name:'Remover do deck',exact:true}).click();
     const removeModal=page.locator('dialog').filter({has:page.locator('.miau-decks-remove-card')});
-    await removeModal.getByText(/99 cópia/).waitFor();
+    await removeModal.locator('p').filter({hasText:/99 cópia/}).waitFor();
+    assert.equal(await removeModal.getByLabel('Quantidade a remover').locator('option[value="99"]').textContent(),'Todas as 99 cópias');
     await removeModal.getByLabel('Quantidade a remover').selectOption('99');
     await removeModal.getByRole('button',{name:'Cancelar',exact:true}).click();
     await removeModal.waitFor({state:'hidden'});
