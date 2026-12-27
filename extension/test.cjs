@@ -543,6 +543,10 @@ const cards = [
   card('Líder de Teste', 'Legendary Creature — Cat', 1),
   card('Terreno de Teste', 'Basic Land', 2),
   card('Sugestão de Teste', 'Legendary Creature — Cat', 3),
+  card('Pilha A', 'Creature — Cat', 101),
+  card('Pilha B', 'Creature — Cat', 102),
+  { ...card('Pilha C sem arte', 'Creature — Cat', 103), image_uris: undefined },
+  card('Pilha D', 'Creature — Cat', 104),
 ];
 function card(name, type, index) {
   const image = 'https://cards.scryfall.io/normal/front/test-' + index + '.png';
@@ -1082,6 +1086,46 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const afterAttachment=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     assert.equal(afterAttachment.decks.length,afterTxt.decks.length+1);
     assert.deepEqual(afterAttachment.decks.slice(0,afterTxt.decks.length),afterTxt.decks);
+    assert.deepEqual(requests,['fixture-session-token']);
+    // A real multi-card stack: measure geometry and hit-test exposed artwork.
+    await click('Importar deck');
+    const pileImport=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})});
+    await pileImport.getByLabel('Anexar arquivo TXT').setInputFiles({name:'Pilha visual.txt',mimeType:'text/plain',buffer:Buffer.from('2 Pilha A\n1 Pilha B\n1 Pilha C sem arte\n1 Pilha D\n\nCommander\n1 Líder de Teste\n\nSideboard\n1 Terreno de Teste')});
+    await pileImport.getByText(/Lista carregada/).waitFor();
+    await pileImport.getByRole('button',{name:'Importar',exact:true}).click();
+    await pileImport.waitFor({state:'hidden'});
+    await click('Pilha');
+    const stack=page.locator('.miau-decks-card-pile').filter({has:page.locator('.miau-decks-stack-card[aria-label="Ampliar Pilha A"]')});
+    const stackCards=stack.locator('.miau-decks-stack-card');
+    assert.equal(await stackCards.count(),4);
+    const first=stackCards.nth(0),second=stackCards.nth(1),missing=stackCards.nth(2),last=stackCards.nth(3);
+    await first.scrollIntoViewIfNeeded();
+    await first.locator('img').evaluate(img=>{img.loading='eager';});
+    await first.locator('img').evaluate(img=>img.decode());
+    assert.equal(await first.locator('.miau-decks-stack-heading').evaluate(el=>getComputedStyle(el).display),'none');
+    assert.equal(await first.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'contain');
+    assert.match(await first.getAttribute('aria-description'),/2× · Tenho 0\/2/);
+    const geometry=await stack.evaluate(el=>{const box=el.getBoundingClientRect();return {box:{top:box.top,bottom:box.bottom},cards:[...el.querySelectorAll('button.miau-decks-stack-card')].map(card=>{const r=card.getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:r.width,height:r.height};})};});
+    const [a,b,_,d]=geometry.cards;
+    for(const card of geometry.cards)assert.ok(Math.abs(card.height/card.width-88/63)<0.025);
+    assert.ok(b.top>a.top+20&&b.top<a.top+a.height*.5,'top strip with real image, not separate fake row');
+    assert.ok(Math.abs(geometry.box.bottom-d.bottom)<2,'last stack card is entirely in layout');
+    assert.equal(await last.getAttribute('aria-label'),'Ampliar Pilha D');
+    assert.equal(await last.locator('.miau-decks-stack-heading').evaluate(el=>getComputedStyle(el).display),'none');
+    assert.equal(await missing.locator('.miau-decks-stack-heading').evaluate(el=>getComputedStyle(el).display),'flex');
+    assert.equal(await missing.locator('img').evaluate(el=>el.hidden),true);
+    await first.click({position:{x:12,y:12}});
+    const pilePreview=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    await pilePreview.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
+    assert.match(await pilePreview.locator('.miau-decks-stack-zoom-meta').innerText(),/2× · Tenho 0\/2/);
+    await pilePreview.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    assert.equal(await first.evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Tab');
+    assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Enter');
+    await pilePreview.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
+    await pilePreview.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await click('Grade');assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),6);
     assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();

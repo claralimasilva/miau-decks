@@ -281,21 +281,29 @@ body .modal-container .modal.miau-decks-art-compare-shell,.miau-decks-art-compar
 .miau-decks-list-presentation{display:flex;gap:4px;align-items:center;flex-wrap:wrap;min-width:0;}
 .miau-decks-list-presentation button[aria-pressed=true]{background:var(--interactive-accent,#7046c8);color:var(--text-on-accent,#fff);border-color:var(--interactive-accent,#7046c8);}
 .miau-decks-list-presentation select[hidden]{display:none;}
-.miau-decks-list[data-pile-density=compact]{--miau-pile-step:44px;}
-.miau-decks-list[data-pile-density=comfort]{--miau-pile-step:58px;}
-.miau-decks-list[data-pile-density=wide]{--miau-pile-step:74px;}
+/* Real card images overlap, with the whole last card in normal flow. Steps
+   are relative to column width so the original name/mana and art strip stay
+   proportional, without a synthetic header hiding the printing. */
+.miau-decks-list[data-pile-density=compact]{--miau-pile-step:24%;--miau-pile-strip:17.18%;}
+.miau-decks-list[data-pile-density=comfort]{--miau-pile-step:34%;--miau-pile-strip:24.34%;}
+.miau-decks-list[data-pile-density=wide]{--miau-pile-step:44%;--miau-pile-strip:31.5%;}
 .miau-decks-card-piles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,145px),1fr));gap:14px;align-items:start;padding:10px 2px 4px;min-width:0;}
 .miau-decks-card-pile{display:flex;flex-direction:column;min-width:0;isolation:isolate;}
-.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card{display:block;align-self:stretch;position:relative;width:100%;height:auto;min-height:0;aspect-ratio:63/88;padding:0;margin:0;border:1px solid var(--background-modifier-border);border-radius:9px;overflow:hidden;background:var(--background-secondary);box-shadow:0 -2px 6px #0002;isolation:isolate;}
-.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card+button.miau-decks-stack-card{margin-top:calc(var(--miau-pile-step,58px) - 139.68254%);}
-.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card>img.miau-decks-grid-art{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;margin:0;transform:none;box-shadow:none;}
-.miau-decks-view .miau-decks-card-pile .miau-decks-grid-qty,.miau-decks-view .miau-decks-card-pile .miau-decks-owned-badge,.miau-decks-view .miau-decks-card-pile .miau-decks-note-badge,.miau-decks-view .miau-decks-card-pile .miau-decks-fallback-name{display:none;}
-.miau-decks-stack-heading{position:absolute;inset:0 0 auto;min-height:var(--miau-pile-step,58px);height:var(--miau-pile-step,58px);padding:3px 6px;display:flex;flex-direction:column;justify-content:center;gap:2px;background:var(--background-primary);color:var(--text-normal);border-bottom:1px solid var(--background-modifier-border);text-align:left;pointer-events:none;overflow:hidden;}
-.miau-decks-stack-title{font-weight:700;font-size:12px;line-height:1.1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;}
+.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card{display:block;align-self:stretch;position:relative;box-sizing:border-box;flex:none;width:100%;height:auto;min-height:0;max-height:none;aspect-ratio:63/88;padding:0;margin:0;border:0;border-radius:9px;overflow:hidden;background:var(--background-secondary);box-shadow:0 -2px 6px #0002;isolation:isolate;}
+.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card+button.miau-decks-stack-card{margin-top:calc(max(24px,var(--miau-pile-step,34%)) - 139.68254%);}
+.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card>img.miau-decks-grid-art{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;margin:0;transform:none;transition:none;box-shadow:none;outline:none;pointer-events:none;}
+.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card>img[hidden]{display:none;}
+.miau-decks-view .miau-decks-card-pile .miau-decks-grid-qty,.miau-decks-view .miau-decks-card-pile .miau-decks-owned-badge,.miau-decks-view .miau-decks-card-pile .miau-decks-note-badge{display:none;}
+.miau-decks-stack-heading{display:none;}
+.miau-decks-stack-card.is-art-missing>.miau-decks-stack-heading{position:absolute;inset:0 0 auto;min-height:24px;max-height:max(24px,var(--miau-pile-strip,24.34%));padding:3px 6px;display:flex;flex-direction:column;gap:2px;color:var(--text-normal);text-align:left;pointer-events:none;overflow:hidden;}
+.miau-decks-stack-title{font-weight:700;font-size:12px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .miau-decks-stack-meta{font-size:10px;line-height:1.1;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.miau-decks-stack-card:focus-visible>.miau-decks-stack-heading,.miau-decks-stack-card.is-selected>.miau-decks-stack-heading{outline:2px solid var(--interactive-accent,#7046c8);outline-offset:-2px;}
-.miau-decks-stack-card:hover>.miau-decks-stack-heading{background:var(--background-primary-alt,var(--background-secondary));}
-@media(max-width:420px){.miau-decks-card-piles{grid-template-columns:repeat(auto-fill,minmax(min(100%,112px),1fr));gap:9px;}.miau-decks-stack-heading{padding-inline:4px;}}
+/* Focus marks the exposed part, without lifting a card above its neighbour. */
+.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card:hover,.miau-decks-view .miau-decks-card-pile>button.miau-decks-stack-card.is-selected{outline:none;}
+.miau-decks-stack-card:focus-visible::after,.miau-decks-stack-card.is-selected::after{content:'';position:absolute;inset:0 0 auto;height:max(24px,var(--miau-pile-strip,24.34%));border:2px solid var(--interactive-accent,#7046c8);border-radius:9px 9px 0 0;box-sizing:border-box;pointer-events:none;}
+.miau-decks-stack-card:last-child:focus-visible::after,.miau-decks-stack-card:last-child.is-selected::after{height:100%;border-radius:9px;}
+.miau-decks-stack-zoom-meta{margin:0;text-align:center;color:var(--text-muted);}
+@media(max-width:420px){.miau-decks-card-piles{grid-template-columns:repeat(auto-fill,minmax(min(100%,112px),1fr));gap:9px;}.miau-decks-stack-card.is-art-missing>.miau-decks-stack-heading{padding-inline:4px;}}
 
 .miau-decks-undo-change[hidden]{display:none;}.miau-decks-remove-card{display:grid;gap:12px;min-width:0;}.miau-decks-remove-card p,.miau-decks-remove-card h2{margin:0;overflow-wrap:anywhere;}.miau-decks-remove-card label{display:grid;gap:5px;}.miau-decks-remove-card select{max-width:100%;}
 

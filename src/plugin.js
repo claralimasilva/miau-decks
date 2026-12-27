@@ -1041,22 +1041,34 @@ class MiauDecksView extends obsidian_1.ItemView {
         if (t.includes('land')) return 'Terrenos';
         return 'Outros';
     }
+    setPileArtwork(tile,img,url){
+        const missing=()=>{img.hidden=true;tile.addClass('is-art-missing');};
+        img.onload=()=>{if(img.getAttribute('src')){img.hidden=false;tile.classList.remove('is-art-missing');}};
+        img.onerror=missing;
+        if(!url){img.removeAttribute('src');missing();return;}
+        // Keep a cached image in place when its URL has not changed.
+        if(img.getAttribute('src')===url)return;
+        img.hidden=false;tile.classList.remove('is-art-missing');img.src=url;
+    }
     renderCardTile(root, card, pile=false) {
         const tile = root.createEl('button', { cls: 'miau-decks-card-tile'+(pile?' miau-decks-stack-card':''),attr:{type:'button','aria-label':pile?'Ampliar '+card.name:card.name} });
         tile.dataset.rowKey=rowKey(card);
         if (this.selectedRow && rowKey(card)===rowKey(this.selectedRow)) tile.addClass('is-selected');
         const img = tile.createEl('img', { cls: 'miau-decks-grid-art', attr: { alt: card.name, loading: 'lazy' } });
         const cached=this.cache.get(canon(card.name));const url=visualFaces(card,cached,'small')[0]?.url||'';
-        if(url)img.src=url;
+        if(pile)this.setPileArtwork(tile,img,url);
+        else if(url)img.src=url;
         else tile.createSpan({cls:'miau-decks-fallback-name',text:card.name});
         tile.title=`${card.count}× ${card.name} · Tenho ${owned(card)}/${card.count}${card.note?' · Comentário':''}`;
         if(card.count>1)tile.createSpan({cls:'miau-decks-grid-qty',text:`×${card.count}`});
         if(owned(card)>0)tile.createSpan({cls:'miau-decks-owned-badge',text:owned(card)===card.count?'✓':`${owned(card)}/${card.count}`});
         if(card.note) { const note=tile.createSpan({cls:'miau-decks-note-badge',attr:{title:'Tem comentário'}});S.setIcon?.(note,'message-circle'); }
         if(pile){
-            const heading=tile.createSpan({cls:'miau-decks-stack-heading'});
+            const meta=card.count+'× · Tenho '+owned(card)+'/'+card.count+(card.note?' · Comentário':'');
+            tile.setAttribute('aria-description',meta);
+            const heading=tile.createSpan({cls:'miau-decks-stack-heading',attr:{'aria-hidden':'true'}});
             heading.createSpan({cls:'miau-decks-stack-title',text:card.name});
-            heading.createSpan({cls:'miau-decks-stack-meta',text:card.count+'× · Tenho '+owned(card)+'/'+card.count+(card.note?' · Comentário':'')});
+            heading.createSpan({cls:'miau-decks-stack-meta',text:meta});
             tile.onclick=()=>openCardZoom(this.app,cached||{name:card.name},card,tile,()=>{if(this.plugin.getActiveDeck()?.cards===this.deck&&this.deck.includes(card)&&this.deck.filter(row=>rowKey(row)===rowKey(card)).length===1)this.selectRow(card);});
         }else tile.onclick=()=>this.selectRow(card);
         tile.oncontextmenu=e=>{if(!S.Menu)return;e.preventDefault();const menu=new S.Menu();if(card.board!=='Sideboard')menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Alterar comandantes':'Definir como comandante');item.setIcon?.('crown');item.onClick(()=>this.openCommanderSelection(card));});menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Remover do deck (desmarque comandante primeiro)':'Remover do deck');item.setIcon?.('trash');item.onClick(()=>this.openRemoveCard(card,tile));});menu.showAtMouseEvent(e);};
@@ -1199,7 +1211,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         const repaint=()=>{
             if(!selectionCurrent())return;
             const host=this.contentEl.querySelector('.miau-decks-comparison-host');if(host){this.renderComparison(host);host.querySelector('.miau-decks-art-trigger')?.focus?.();}
-            for(const tile of this.contentEl.querySelectorAll('.miau-decks-card-tile'))if(tile.dataset.rowKey===rowKey(row)){const image=tile.querySelector('img');const f=visualFaces(row,c,'small')[0];if(image&&f){image.src=f.url;tile.querySelector('.miau-decks-fallback-name')?.remove();}else if(image){image.removeAttribute('src');if(!tile.querySelector('.miau-decks-fallback-name'))tile.createSpan({cls:'miau-decks-fallback-name',text:row.name});}}
+            for(const tile of this.contentEl.querySelectorAll('.miau-decks-card-tile'))if(tile.dataset.rowKey===rowKey(row)){const image=tile.querySelector('img');const f=visualFaces(row,c,'small')[0];if(image&&tile.classList.contains('miau-decks-stack-card'))this.setPileArtwork(tile,image,f?.url||'');else if(image&&f){image.src=f.url;tile.querySelector('.miau-decks-fallback-name')?.remove();}else if(image){image.removeAttribute('src');if(!tile.querySelector('.miau-decks-fallback-name'))tile.createSpan({cls:'miau-decks-fallback-name',text:row.name});}}
         };
         const save=async pref=>{
             if(!current()||saving||this.savingArt||this.savingSuggestion||this.savingCommanders)return;
@@ -1812,6 +1824,7 @@ class CardZoomModal extends S.Modal {
     constructor(app,card,row=null,trigger=null,onViewDetails=null){super(app);this.card=card;this.row=row;this.trigger=trigger;this.onViewDetails=onViewDetails;}
     onOpen(){
         const root=this.contentEl;root.empty();root.addClass('miau-decks-zoom-modal');root.createEl('h2',{text:this.card.name});
+        if(this.row&&this.trigger?.classList?.contains('miau-decks-stack-card'))root.createEl('p',{cls:'miau-decks-stack-zoom-meta',text:this.row.count+'× · Tenho '+owned(this.row)+'/'+this.row.count+(this.row.note?' · Comentário disponível na ficha':'')});
         const faces=visualFaces(this.row,this.card,'large');
         for(const f of faces){const image=root.createEl('img',{attr:{alt:f.name,src:f.url}});attachArtworkCopy(image,f.url);const copy=root.createEl('button',{text:'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+f.name}});copy.onclick=()=>copyDisplayedArtwork(image,f.url);}
         if(!faces.length)root.createEl('p',{text:'Imagem indisponível.'});

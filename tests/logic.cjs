@@ -117,6 +117,22 @@ async function testPilePresentation(plugin,view,doc,helpers){
     assert.ok(Array.from(doc.querySelectorAll('.miau-decks-card-pile')).every(stack=>stack.children.length<=8));
     assert.ok(doc.querySelector('.miau-decks-stack-title').textContent);
     assert.match(doc.querySelector('.miau-decks-stack-meta').textContent,/Tenho/);
+    const realArt=[...doc.querySelectorAll('.miau-decks-stack-card')].find(tile=>tile.querySelector('img').getAttribute('src'));
+    // Most mock images are rejected data URLs; reserve the card geometry and
+    // expose a legible fallback without an artificial overlay on valid art.
+    const noArt=[...doc.querySelectorAll('.miau-decks-stack-card')].find(tile=>!tile.querySelector('img').getAttribute('src'));
+    assert.ok(noArt?.classList.contains('is-art-missing'));assert.ok(noArt.querySelector('img').hidden);
+    const fixture=noArt.querySelector('img'),url='https://cards.scryfall.io/normal/front/pile-fixture.png';
+    const description=noArt.getAttribute('aria-description');assert.match(description,/Tenho/);
+    view.setPileArtwork(noArt,fixture,url);assert.equal(fixture.getAttribute('src'),url);assert.equal(fixture.hidden,false);assert.equal(noArt.classList.contains('is-art-missing'),false);
+    fixture.onerror();assert.ok(fixture.hidden);assert.ok(noArt.classList.contains('is-art-missing'));
+    view.setPileArtwork(noArt,fixture,url);assert.ok(fixture.hidden,'same failed image does not retry on repaint');
+    view.setPileArtwork(noArt,fixture,'');assert.equal(fixture.getAttribute('src'),null);
+    if(realArt)assert.equal(realArt.querySelector('img').hidden,false);
+    const css=fs.readFileSync(path.resolve(__dirname,'../styles.css'),'utf8');
+    assert.match(css,/\.miau-decks-stack-heading\{display:none;\}/);
+    assert.match(css,/aspect-ratio:63\/88/);assert.match(css,/margin-top:calc\(max\(24px,var\(--miau-pile-step,34%\)\) - 139\.68254%\)/);
+    assert.match(css,/\.miau-decks-stack-card\.is-art-missing>\.miau-decks-stack-heading/);
     assert.strictEqual(doc.querySelector('.miau-decks-detail'),detail,'presentation must not rebuild details or query similar cards');
     const density=doc.querySelector('.miau-decks-pile-density');for(const option of density.querySelectorAll('option')){if(option.getAttribute('value')==='wide')option.setAttribute('selected','');else option.removeAttribute('selected');}assert.equal(density.value,'wide');density.onchange();
     assert.equal(doc.querySelector('.miau-decks-list').dataset.pileDensity,'wide');
@@ -125,6 +141,7 @@ async function testPilePresentation(plugin,view,doc,helpers){
     const tile=doc.querySelector('.miau-decks-stack-card');tile.onclick();
     const zoom=doc.querySelector('.miau-decks-zoom-modal');assert.ok(zoom);
     assert.equal(zoom.querySelector('h2').textContent,tile.querySelector('.miau-decks-stack-title').textContent);
+    assert.equal(zoom.querySelector('.miau-decks-stack-zoom-meta').textContent,tile.getAttribute('aria-description').replace(' · Comentário',' · Comentário disponível na ficha'));
     assert.ok(Array.from(zoom.querySelectorAll('button')).find(x=>x.textContent==='Ver ficha'));
     Array.from(zoom.querySelectorAll('button')).find(x=>x.textContent==='Fechar visualização').onclick();
     assert.strictEqual(view.selectedRow,selected,'preview must not select row');
