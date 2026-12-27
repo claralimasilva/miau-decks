@@ -46,3 +46,5 @@ O build remove a pasta `extension/dist` anterior e gera somente os arquivos list
 O código é distribuído sob [GPL-3.0-only](../LICENSE), com os mesmos termos do plugin.
 
 Para copiar a imagem exibida de uma carta, clique nela com o botão direito ou mantenha o toque e escolha **Copiar imagem da carta**. Na ampliação também há o botão **Copiar imagem**. O aplicativo tenta copiar a arte selecionada como PNG, sem copiar a URL ou alterar o deck. A função depende do suporte do dispositivo à área de transferência de imagens e do acesso autorizado à imagem; se indisponível, informa a falha.
+
+A classificação ampliada é automática nesta primeira fase; o enum manual e backup v1 permanecem inalterados. Veja a estratégia de compatibilidade no README principal.

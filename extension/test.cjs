@@ -18,9 +18,27 @@ function unitEnvironment(fetch, extras = {}) {
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles};\n})();', context);
   return context.api;
 }
+
+test('expanded automatic roles preserve the v1 manual enum and backup', () => {
+  const api = unitEnvironment();
+  for (const [oracle_text, expected] of [["Shadow (This creature can block or be blocked by only creatures with shadow.)",["evasion"]],["Flying, vigilance",["evasion"]],["When this creature enters, tap target creature. It doesn't untap during its controller's untap step.",["combat_control"]],["{B}: Regenerate Sample Name.",["protect"]],["Whenever a creature enters, this creature deals damage equal to that creature's power to any target.",["burn"]],["Each player sacrifices a creature or planeswalker.",["removal"]],["If a card would be put into an opponent's graveyard from anywhere, instead exile it.",["gravehate"]],["Choose an exiled card an opponent owns. You may play it this turn without paying its mana cost.",["opponent_access"]],["If an ability triggers, that ability triggers an additional time.",["copy"]],["Copy target spell.",["copy"]],["You win the game.",["win"]],["{B}: This creature gets +1/+1 until end of turn.",["pump"]],["Put a +1/+1 counter on target creature.",["pump"]],["Surveil 2.",["selection"]],["Scry 1, then draw a card.",["selection","draw"]],["Whenever you scry 1, draw a card.",["draw"]],["Destroy target creature with flying.",["removal"]],["This creature can't attack.",[]],["You may play that card.",[]],["You can't win the game.",[]],["If you would win the game, draw a card instead.",["draw"]],["Each player can't cast more than one spell each turn.",[]],["Counter target spell. Draw a card.",["draw","counter"]]]) {
+    assert.deepEqual(Array.from(api.autoRoles({ type_line: 'Creature', oracle_text })).sort(), expected.sort(), oracle_text);
+  }
+  const card = { type_line: 'Creature', oracle_text: 'Shadow' };
+  assert.deepEqual(Array.from(api.assignedRoles({}, card)), ['evasion']);
+  assert.deepEqual(Array.from(api.assignedRoles({ functions: [] }, card)), []);
+  assert.deepEqual(Array.from(api.assignedRoles({ functions: ['draw'] }, card)), ['draw']);
+  const data = diskFixture();
+  data.decks[0].cards[0].functions = [];
+  assert.deepEqual(Array.from(api.readBackup(JSON.stringify(data)).decks[0].cards[0].functions), []);
+  data.decks[0].cards[0].functions = ['win'];
+  assert.deepEqual(Array.from(api.readBackup(JSON.stringify(data)).decks[0].cards[0].functions), ['win']);
+  data.decks[0].cards[0].functions = ['evasion'];
+  assert.throws(() => api.readBackup(JSON.stringify(data)), /Deck inválido/);
+});
 
 test('explicit clipboard copy writes selected art as PNG, not URL, and rejects failure', async () => {
   const api = unitEnvironment(async () => { throw Error('unexpected network'); });
