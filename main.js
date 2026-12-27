@@ -325,6 +325,14 @@ const IMPROVEMENT_ROLES={
     recursion:'o:"graveyard"', tokens:'o:"token"', lifegain:'(o:"gain" OR o:"lifelink")',
     counter:'o:"counter target"', gravehate:'o:"graveyard"', cost:'o:"less to cast"',
     wheel:'((o:"discard" o:"draw") OR (o:"shuffle" o:"draw"))',
+    tutor:'o:"search your library for"',discard:'o:"discard"',
+    burn:'(o:"damage" OR o:"loses" OR o:"lose")',win:'o:"you win the game"',
+    evasion:'(o:"flying" OR o:"shadow" OR o:"menace" OR o:"fear" OR o:"intimidate" OR o:"skulk" OR o:"horsemanship" OR o:"landwalk" OR o:"islandwalk" OR o:"swampwalk" OR o:"mountainwalk" OR o:"forestwalk" OR o:"plainswalk" OR o:"be blocked")',
+    combat_control:'(o:"tap target" OR o:"untap step" OR o:"attack" OR o:"block")',
+    pump:'(o:"gets" OR o:"get" OR o:"counter" OR o:"prowess" OR o:"exalted")',
+    copy:'(o:"copy" OR o:"copies" OR o:"additional time")',
+    opponent_access:'(o:"opponent" (o:"cast" OR o:"play"))',
+    selection:'(o:"scry" OR o:"surveil" OR o:"top" OR o:"reveal")',
 };
 const oracleText=c=>typeof c?.oracle_text==='string'?c.oracle_text:(Array.isArray(c?.card_faces)?c.card_faces.map(f=>f.oracle_text||'').join('\n'):'');
 const cardAliases=c=>[c?.name,c?.printed_name,...(Array.isArray(c?.card_faces)?c.card_faces.flatMap(f=>[f.name,f.printed_name]):[])].map(canon).filter(Boolean);
@@ -395,6 +403,51 @@ function commanderFunctions(c){
 const drawPunisher=c=>commanderFunctions(c).includes('Dano ou perda de vida por compra');
 const opponentDraw=c=>/\b(?:each|every|all|target|that) (?:other )?(?:player|opponent)s? (?:draws?\b|[^.\n]{0,90}\bthen draws\b)/i.test(oracleText(c));
 const edhrecCommanderUrl=c=>safeUrl(c?.related_uris?.edhrec,['edhrec.com','www.edhrec.com']);
+// Descriptive local evidence only. Counts are copies in the main deck,
+// excluding the selected commander(s) and Sideboard. No universal target or
+// synergy score is inferred; automatic tags never replace manual overrides.
+function improvementRecommendations(known,selected){
+    const keys=Object.keys(IMPROVEMENT_ROLES),counts=Object.fromEntries(keys.map(k=>[k,0]));
+    const main=known.filter(({row})=>!selected.includes(row)&&(row.board||'Main')==='Main');
+    const oracleKnown=c=>typeof c?.oracle_text==='string'||Array.isArray(c?.card_faces)&&c.card_faces.length>0&&c.card_faces.every(f=>typeof f?.oracle_text==='string');
+    const validCount=row=>Number.isSafeInteger(row.count)&&row.count>0;
+    const complete=main.every(({row,c})=>validCount(row)&&(isLand(c)||Array.isArray(row.functions)||oracleKnown(c)));
+    let evidence=0;
+    for(const {row,c} of main){
+        if(!validCount(row)||isLand(c)||!Array.isArray(row.functions)&&!oracleKnown(c))continue;
+        evidence+=row.count;
+        for(const key of new Set(assignedRoles(row,c)))if(Object.prototype.hasOwnProperty.call(counts,key))counts[key]+=row.count;
+    }
+    const counted=Number.isSafeInteger(evidence)&&Object.values(counts).every(Number.isSafeInteger),reliable=complete&&counted&&evidence>0;
+    const leaderRoles=new Map();
+    let drawSynergy=false;
+    for(const row of selected){
+        const c=known.find(item=>item.row===row)?.c;if(!c)continue;
+        const tags=assignedRoles(row,c).filter(key=>Object.prototype.hasOwnProperty.call(counts,key));
+        for(const key of tags){const record=leaderRoles.get(key)||{manual:false,automatic:false};if(Array.isArray(row.functions))record.manual=true;else record.automatic=true;leaderRoles.set(key,record);}
+        // Oracle evidence of the specific draw-punisher interaction. An
+        // explicit manual override still determines what is recommended.
+        if(drawPunisher(c)&&(!Array.isArray(row.functions)||tags.includes('draw')||tags.includes('wheel')))drawSynergy=true;
+    }
+    const items=[],seen=new Set(),append=(key,kind,reason)=>{
+        if(!Object.prototype.hasOwnProperty.call(counts,key)||seen.has(key)||items.length>=3)return;
+        seen.add(key);items.push({key,kind,reason,count:counted?counts[key]:null});
+    };
+    const countText=key=>counted?counts[key]+' cópia(s) identificada(s) no deck principal'+(!complete?' (dados parciais)':''):'Contagem indisponível';
+    if(drawSynergy)for(const key of ['wheel','draw'])append(key,'draw-trigger','Texto Oracle do comandante reage a compras dos oponentes. '+countText(key)+'.');
+    const ordered=[...leaderRoles.keys()].sort((a,b)=>(counted?counts[a]-counts[b]:0)||keys.indexOf(a)-keys.indexOf(b));
+    const fromLeader=key=>{
+        const role=leaderRoles.get(key);
+        append(key,'commander',(role.manual?'Função marcada manualmente no comandante.':'Função identificada no texto Oracle do comandante.')+' '+countText(key)+'.');
+    };
+    for(const key of ordered.slice(0,2))fromLeader(key);
+    // Zero is a factual gap to review, not a required quota. Do not infer
+    // gaps if some cards lack role information or the deck is empty.
+    if(reliable)for(const key of ['ramp','draw','removal','protect','wipe','recursion'])if(counts[key]===0)append(key,'gap','Nenhuma cópia identificada no deck principal para esta função. Vale revisar; não é uma meta obrigatória.');
+    for(const key of ordered)fromLeader(key);
+    if(counted&&evidence>0)for(const key of keys.filter(k=>counts[k]>0).sort((a,b)=>counts[a]-counts[b]||keys.indexOf(a)-keys.indexOf(b)))append(key,'present','Função já presente no deck. '+countText(key)+'. Alternativa para ampliar esta linha.');
+    return {items,counts,complete:reliable};
+}
 function improvementContext(rows,cache,selection=[]){
     const known=[],unresolved=[];
     for(const row of rows){
@@ -413,12 +466,24 @@ function improvementContext(rows,cache,selection=[]){
     const ids=new Set(known.map(({c})=>c.oracle_id)),names=new Set(known.flatMap(({row,c})=>[canon(row.name),...cardAliases(c)]));
     const punishDraw=leaders.some(drawPunisher);
     const strategy=[...new Set([...(punishDraw?['wheel','draw']:[]),...leaders.flatMap(autoRoles)])].filter(k=>IMPROVEMENT_ROLES[k]);
-    return {leaders,colors,ids,names,strategy,punishDraw};
+    return {leaders,colors,ids,names,strategy,punishDraw,recommendations:improvementRecommendations(known,selected)};
+}
+function improvementRoleKeys(ctx,category){
+    if(ctx?.error)return [];
+    if(category==='strategy')return ctx.strategy.slice(0,3);
+    if(category==='recommended')return (ctx.recommendations?.items||[]).map(item=>item.key);
+    if(category==='all')return Object.keys(IMPROVEMENT_ROLES);
+    return Object.prototype.hasOwnProperty.call(IMPROVEMENT_ROLES,category)?[category]:[];
 }
 function improvementQuery(ctx,category){
-    const roles=category==='strategy'?ctx.strategy.slice(0,3):[category];
-    if(!roles.length||roles.some(k=>!IMPROVEMENT_ROLES[k]))return null;
-    return ['legal:commander','game:paper','-is:funny','id<='+(ctx.colors.join('')||'C'),'('+roles.map(k=>IMPROVEMENT_ROLES[k]).join(' OR ')+')'].join(' ');
+    const roles=improvementRoleKeys(ctx,category);
+    if(!roles.length)return null;
+    const base=['legal:commander','game:paper','-is:funny','id<='+(ctx.colors.join('')||'C')];
+    // All categories uses one bounded catalog page. Local role matching
+    // still verifies candidates; never fan out one query per role.
+    if(category==='all')return base.join(' ');
+    const queryRoles=category==='recommended'?[...roles].sort():roles;
+    return [...base,'('+queryRoles.map(k=>IMPROVEMENT_ROLES[k]).join(' OR ')+')'].join(' ');
 }
 const improvementNumber=value=>/^\d+(?:[.,]\d+)?$/.test(String(value??'').trim())&&Number.isFinite(Number(String(value).replace(',','.')))?Number(String(value).replace(',','.')):null;
 function localDay(date=new Date()){return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');}
@@ -457,12 +522,15 @@ function improvementPriceLabel(card,rate){
     return 'Scryfall: '+amount+brl+' · preço indicativo internacional (normal)';
 }
 function rankImprovements(cards,ctx,category,budget=null,report=null){
-    const related=category==='strategy'?ctx.strategy.slice(0,3):[category],seen=new Set(),seenNames=new Set(),result=[];
+    const related=improvementRoleKeys(ctx,category),seen=new Set(),seenNames=new Set(),result=[];
+    if(!related.length)return result;
+    const recommended=category==='recommended'?ctx.recommendations.items:[];
+    const restrictDraw=key=>category==='strategy'&&ctx.punishDraw&&['draw','wheel'].includes(key)||recommended.some(item=>item.key===key&&item.kind==='draw-trigger');
     for(const c of cards){
         if(!paperCommanderLegal(c)||c.color_identity.some(x=>!ctx.colors.includes(x))||ctx.ids.has(c.oracle_id)||cardAliases(c).some(n=>ctx.names.has(n)||seenNames.has(n))||seen.has(c.oracle_id))continue;
         const tags=autoRoles(c);
-        if(category==='strategy'&&ctx.punishDraw&&opponentDraw(c)&&!tags.includes('draw'))tags.push('draw');
-        const matching=tags.filter(k=>related.includes(k)&&(!(category==='strategy'&&ctx.punishDraw&&['draw','wheel'].includes(k))||opponentDraw(c)));
+        if(restrictDraw('draw')&&opponentDraw(c)&&!tags.includes('draw'))tags.push('draw');
+        const matching=tags.filter(k=>related.includes(k)&&(!restrictDraw(k)||opponentDraw(c)));
         if(!matching.length)continue;
         seen.add(c.oracle_id);
         for(const name of cardAliases(c))seenNames.add(name);
@@ -472,10 +540,13 @@ function rankImprovements(cards,ctx,category,budget=null,report=null){
             if(budget.error||usd>budget.maxUsd){if(report)report.expensive++;continue;}
         }
         const sentence=oracleText(c).split(/[.!?]\s+|\n+/).find(t=>autoRoles({...c,oracle_text:t}).some(k=>matching.includes(k)));
-        const drawSynergy=category==='strategy'&&ctx.punishDraw&&matching.some(k=>k==='wheel'||k==='draw');
-        result.push({card:c,reason:drawSynergy?'Pode gerar compras de oponentes, que acionam a habilidade de dano/perda de vida por compra do comandante.':(category==='strategy'?'Função também identificada no comandante: ':'Função identificada no texto Oracle: ')+matching.map(k=>ROLE_NAMES[k]).join(', ')+'.',evidence:sentence?sentence.slice(0,140)+(sentence.length>140?'…':''):'',matches:matching.length});
+        const drawSynergy=matching.some(restrictDraw);
+        const matchedRecommendations=recommended.filter(item=>matching.includes(item.key));
+        const localReason=matchedRecommendations.map(item=>ROLE_NAMES[item.key]+': '+item.reason).join(' ');
+        const reason=drawSynergy?'Pode gerar compras de oponentes, que acionam a habilidade de dano/perda de vida por compra do comandante.'+(localReason?' '+localReason:''):localReason||(category==='strategy'?'Função também identificada no comandante: ':'Função identificada no texto Oracle: ')+matching.map(k=>ROLE_NAMES[k]).join(', ')+'.';
+        result.push({card:c,reason,evidence:sentence?sentence.slice(0,140)+(sentence.length>140?'…':''):'',matches:matching.length,...(category==='recommended'?{priority:Math.min(...matching.map(k=>related.indexOf(k)))}:{})});
     }
-    const popularity=c=>Number.isInteger(c.edhrec_rank)&&c.edhrec_rank>0?c.edhrec_rank:Number.MAX_SAFE_INTEGER;return result.sort((a,b)=>b.matches-a.matches||popularity(a.card)-popularity(b.card)||a.card.name.localeCompare(b.card.name));
+    const popularity=c=>Number.isInteger(c.edhrec_rank)&&c.edhrec_rank>0?c.edhrec_rank:Number.MAX_SAFE_INTEGER;return result.sort((a,b)=>(category==='recommended'?a.priority-b.priority:0)||b.matches-a.matches||popularity(a.card)-popularity(b.card)||a.card.name.localeCompare(b.card.name));
 }
 function improvementDeckText(rows,leaders=[]){
     return rows.filter(r=>r.board!=='Commander'&&r.board!=='Sideboard'&&Number.isSafeInteger(r.count)&&r.count>0&&!leaders.some(c=>cardAliases(c).includes(canon(r.name)))).map(r=>r.count+' '+String(r.name).replace(/[\r\n]/g,' ')).join('\n');
@@ -1608,7 +1679,7 @@ function mergeDeckRows(rows) { const map = new Map(); for (const r of rows) {
         map.set(k, { ...r });
 } return [...map.values()]; }
 class DeckAnalysisModal extends S.Modal {
-    constructor(app,getStats,getCard,saveRoles,getImprovementData){super(app);this.getStats=getStats;this.getCard=getCard;this.saveRoles=saveRoles;this.getImprovementData=getImprovementData;this.improvementSelection=['',''];this.improvementCategory='strategy';this.improvementPage=0;this.improvementResults=null;this.improvementStatus='';this.improvementBusy=false;this.improvementEpoch=0;this.improvementConfirmation=null;this.improvementConfirmBusy=false;this.improvementDetail=null;this.improvementBudget={enabled:false,currency:'USD',max:'',rate:''};this.detailed=false;this.section="overview";this.roleKey=null;this.rolePage=0;this.guidePage=0;this.drag=null;this.saving=false;this.closed=false;}
+    constructor(app,getStats,getCard,saveRoles,getImprovementData){super(app);this.getStats=getStats;this.getCard=getCard;this.saveRoles=saveRoles;this.getImprovementData=getImprovementData;this.improvementSelection=['',''];this.improvementCategory='recommended';this.improvementPage=0;this.improvementResults=null;this.improvementStatus='';this.improvementBusy=false;this.improvementEpoch=0;this.improvementConfirmation=null;this.improvementConfirmBusy=false;this.improvementDetail=null;this.improvementBudget={enabled:false,currency:'USD',max:'',rate:''};this.detailed=false;this.section="overview";this.roleKey=null;this.rolePage=0;this.guidePage=0;this.drag=null;this.saving=false;this.closed=false;}
     onOpen(){this.configureDismissal?.({label:'Fechar análise',canDismiss:()=>!this.saving&&!this.drag&&!this.improvementConfirmBusy&&!this.improvementConfirmation&&!this.additionBusy&&!this.additionState&&!this.improvementDetail});this.render();}
     render(){const root=this.contentEl;root.empty();root.addClass('miau-decks-analysis');(this.modalEl??root.closest('.modal'))?.addClass('miau-decks-analysis-shell');const d=this.getStats();root.createEl('h2',{text:'Análise do deck'});root.createEl('p',{cls:'miau-decks-analysis-note',text:'Inclui deck principal e comandante; não inclui sideboard. Contagem por cópias.'});const tabs=root.createDiv({cls:'miau-decks-analysis-tabs'});for(const [id,label] of [['overview','Visão geral'],['roles','Funções'],['guide','Regras'],['improvements','Melhorias']]){const b=tabs.createEl('button',{text:label,attr:{'aria-pressed':String(this.section===id)}});b.onclick=()=>{if(this.section==='improvements'&&id!==this.section)this.clearImprovements();this.section=id;this.render();};}if(this.section==='improvements'){this.renderImprovements(root,d);return;}if(this.section==='roles'){this.renderRoles(root,d);return;}if(this.section==='guide'){this.renderGuide(root);return;}const metrics=root.createDiv({cls:'miau-decks-analysis-summary'});
         for(const [label,value] of [['Cartas',d.total],['Terrenos',d.land],['Mana média',d.manaAvg===null?'—':d.manaAvg.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})],['Tenho',`${d.have}/${d.total}`]]){const box=metrics.createDiv({cls:'miau-decks-analysis-metric'});box.createSpan({text:label});box.createEl('strong',{text:String(value)});}
@@ -1648,6 +1719,8 @@ class DeckAnalysisModal extends S.Modal {
         const data=this.getImprovementData?.();
         if(!data){root.createEl('p',{text:'O deck mudou. Reabra a análise.'});return;}
         const ctx=improvementContext(data.rows,data.cache,this.improvementSelection.filter(Boolean));
+        const liveQuery=!ctx.error&&improvementQuery(ctx,this.improvementCategory);
+        if(this.improvementQueryKey&&this.improvementQueryKey!==liveQuery)this.clearImprovements();
         const layout=root.createDiv({cls:'miau-decks-improvements-layout'});
         const controls=layout.createDiv({cls:'miau-decks-analysis-panel miau-decks-improvements-controls'});
         const results=layout.createDiv({cls:'miau-decks-analysis-panel'});
@@ -1685,8 +1758,13 @@ class DeckAnalysisModal extends S.Modal {
         if(d.unknown)controls.createEl('small',{text:'Metadados ausentes: '+d.unknown+' cópia(s).'});
         controls.createEl('p',{cls:'miau-decks-analysis-note',text:'Contagem das funções reconhecidas (inclui ajustes manuais). Zero é um sinal para revisar, não uma meta obrigatória.'});
         const category=controls.createEl('select',{attr:{'aria-label':'Categoria de melhoria'}});
-        for(const [k,label] of [['strategy','Funções do comandante'],...Object.keys(IMPROVEMENT_ROLES).map(k=>[k,ROLE_NAMES[k]])])category.createEl('option',{text:label,value:k}).selected=this.improvementCategory===k;
+        for(const [k,label] of [['recommended','Recomendadas para este deck'],['all','Todas as categorias'],['strategy','Funções do comandante'],...Object.keys(IMPROVEMENT_ROLES).map(k=>[k,ROLE_NAMES[k]])])category.createEl('option',{text:label,value:k}).selected=this.improvementCategory===k;
         category.onchange=()=>{this.improvementCategory=category.value;this.clearImprovements();this.render();};
+        if(this.improvementCategory==='recommended'){
+            const items=ctx.recommendations?.items||[];
+            if(items.length){const summary=controls.createEl('ul',{cls:'miau-decks-analysis-note miau-decks-improvement-recommendations'});for(const item of items)summary.createEl('li',{text:ROLE_NAMES[item.key]+' · '+item.reason});controls.createEl('small',{text:'Até três funções para orientar esta busca; a ordem prioriza a mecânica ou funções do comandante, depois lacunas e funções presentes. Não é uma análise de sinergia definitiva.'});}
+            else controls.createEl('small',{text:'Sem evidência suficiente para recomendar funções específicas. Escolha Todas as categorias ou uma função individual; confirme o comandante para buscar.'});
+        }else if(this.improvementCategory==='all')controls.createEl('small',{text:'Uma página do catálogo por consulta, com funções identificadas no texto Oracle. Stax e categorias sem identificação automática continuam para classificação manual.'});
         const budgetBox=controls.createDiv({cls:'miau-decks-improvements-budget'});
         const budgetLabel=budgetBox.createEl('label');const toggle=budgetLabel.createEl('input',{type:'checkbox',attr:{'aria-label':'Limitar preço das sugestões'}});toggle.checked=this.improvementBudget.enabled;budgetLabel.createSpan({text:'Limitar preço'});
         toggle.onchange=()=>{this.improvementBudget.enabled=toggle.checked;this.improvementDetail=null;this.render();this.maybeLoadExchange(data);};
@@ -1703,11 +1781,11 @@ class DeckAnalysisModal extends S.Modal {
             budgetBox.createEl('small',{cls:'miau-decks-ptax-status',text:source});
         }
         budgetBox.createEl('small',{text:budget.error&&!exchange.pending?budget.error:'Preço normal internacional do Scryfall. R$ é estimativa de câmbio, não preço de lojas brasileiras.'});
-        const query=!ctx.error&&improvementQuery(ctx,this.improvementCategory);
+        const query=liveQuery;
         const search=controls.createEl('button',{cls:'mod-cta miau-decks-improvements-search',text:this.improvementBusy?'Buscando…':'Buscar melhorias',attr:{type:'button'}});
         search.disabled=!!ctx.error||!query||this.improvementBusy||!!budget.error;
         search.onclick=()=>this.searchImprovements(data,ctx,query);
-        if(!ctx.error&&!query)controls.createEl('small',{text:'Nenhuma função reconhecida no comandante. Escolha uma categoria específica.'});
+        if(!ctx.error&&!query)controls.createEl('small',{text:'Nenhuma função confirmada para esta seleção. Escolha Todas as categorias ou uma função específica.'});
         const external=controls.createDiv({cls:'miau-decks-improvements-external'});
         const copy=external.createEl('button',{text:'Copiar lista para EDHREC'});
         copy.disabled=!!ctx.error;
@@ -1821,8 +1899,12 @@ class DeckAnalysisModal extends S.Modal {
                 catch(e){if(e.status!==404)throw e;cards=[];}
                 data.results.delete(key);data.results.set(key,{at:Date.now(),cards,hasMore});while(data.results.size>12)data.results.delete(data.results.keys().next().value);
             }
-            if(this.closed||epoch!==this.improvementEpoch||!this.getImprovementData?.())return;
-            const budget=improvementBudget(this.improvementBudget,data.exchangeStatus?.()?.quote),previous=new Set(more?rankImprovements(this.improvementResults||[],ctx,this.improvementCategory,budget).map(x=>x.card.oracle_id):[]);
+            const live=this.getImprovementData?.();
+            if(this.closed||epoch!==this.improvementEpoch||!live)return;
+            const now=improvementContext(live.rows,live.cache,this.improvementSelection.filter(Boolean));
+            if(now.error||improvementQuery(now,this.improvementCategory)!==query){this.clearImprovements();if(!this.closed)this.render();return;}
+            ctx=now;
+            const budget=improvementBudget(this.improvementBudget,live.exchangeStatus?.()?.quote),previous=new Set(more?rankImprovements(this.improvementResults||[],ctx,this.improvementCategory,budget).map(x=>x.card.oracle_id):[]);
             this.improvementResults=more?[...(this.improvementResults||[]),...cards]:cards;this.improvementSourcePage=page;this.improvementHasMore=hasMore;this.improvementStatus=more?'Mais uma página consultada.':'';
             if(more){const ranked=rankImprovements(this.improvementResults,ctx,this.improvementCategory,budget),firstNew=ranked.findIndex(x=>!previous.has(x.card.oracle_id));if(firstNew>=0){this.improvementPage=Math.floor(firstNew/6);this.improvementStatus=ranked.filter(x=>!previous.has(x.card.oracle_id)).length+' novas alternativas nesta página consultada.';}else this.improvementStatus='Página adicional consultada; nenhuma nova alternativa passou pelos filtros.';}
         }catch(e){if(!this.closed&&epoch===this.improvementEpoch)this.improvementStatus=e.status===429||e.status===403?'Limite temporário do Scryfall. Aguarde e tente novamente.':'Não foi possível buscar melhorias. Tente novamente.';}
