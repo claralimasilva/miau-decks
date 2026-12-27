@@ -954,36 +954,61 @@ class MiauDecksView extends obsidian_1.ItemView {
         const modal=new S.Modal(this.app);
         this.artPicker=modal;
         modal.selectionCurrent=selectionCurrent;
-        let closed=false,saving=false,busy=false,source=0,index=0,more=false,loaded=false;
+        let closed=false,saving=false,busy=false,source=0,more=false,loaded=false,visible=48,comparison=null;
         const picker=modal.contentEl;
-        const original={printingId:c.id,pref:null,label:'Arte original',images:visualFaces(null,c,'large')};
-        const results=[original];
+        const original={printingId:c.id,pref:null,label:'Arte original',images:visualFaces(null,c,'large'),thumbs:visualFaces(null,c,'small')};
+        const results=[original];let initialPrintingId=original.printingId;
         const stored=row.preferredArt;
         if(stored?.oracleId===oracle&&uuid(stored.printingId)&&stored.printingId!==c.id&&Array.isArray(stored.images)&&stored.images.length>0&&stored.images.length<=2){
             const images=stored.images.map(f=>({name:String(f?.name||c.name).slice(0,200),normal:artImage(f?.normal),small:artImage(f?.small),large:artImage(f?.large)}));
             if(images.every(f=>f.normal)){
                 const pref={oracleId:oracle,printingId:stored.printingId,edition:String(stored.edition||'').slice(0,120),collector:String(stored.collector||'').slice(0,30),images};
-                results.push({printingId:pref.printingId,pref,label:pref.edition+' #'+pref.collector,images:pref.images.map(f=>({name:f.name,url:f.large||f.normal}))});index=1;
+                results.push({printingId:pref.printingId,pref,label:pref.edition+' #'+pref.collector,images:pref.images.map(f=>({name:f.name,url:f.large||f.normal})),thumbs:pref.images.map(f=>({name:f.name,url:f.small||f.normal}))});initialPrintingId=pref.printingId;
             }
         }
         const current=()=>!closed&&this.artPicker===modal&&picker.isConnected&&selectionCurrent();
         const restoreFocus=()=>{if(trigger.isConnected)trigger.focus?.();else if(selectionCurrent())this.contentEl.querySelector('.miau-decks-comparison-host .miau-decks-art-trigger')?.focus?.();};
         const hostClose=modal.close.bind(modal);
-        modal.close=()=>{if(closed||saving)return;closed=true;if(this.artPicker===modal)this.artPicker=null;hostClose();};
-        modal.onClose=()=>{closed=true;if(this.artPicker===modal)this.artPicker=null;picker.empty();restoreFocus();};
-        let status,preview,caption,previous,next,use,reset,cancel;
+        const closeComparison=()=>{
+            if(!comparison)return;
+            const child=comparison;comparison=null;child.hostClose();
+        };
+        modal.close=()=>{if(closed||saving)return;closed=true;closeComparison();if(this.artPicker===modal)this.artPicker=null;hostClose();};
+        modal.onClose=()=>{closed=true;closeComparison();if(this.artPicker===modal)this.artPicker=null;picker.empty();restoreFocus();};
+        let grid,status,loadMore,reset,cancel;
+        const unchanged=()=>JSON.stringify(row.preferredArt??null)===baseline;
+        const activeItem=()=>results.find(item=>item.printingId===initialPrintingId)||original;
+        const focusTile=id=>Array.from(grid.querySelectorAll('button')).find(b=>b.dataset.printingId===id)?.focus?.();
+        const setCloseState=(m,locked)=>{
+            const shell=m.modalEl??m.contentEl.closest('.modal');
+            for(const b of shell?.querySelectorAll?.('.browser-modal-close,.modal-close-button')||[])b.setAttribute('aria-disabled',String(locked));
+        };
         const render=()=>{
             if(!current())return;
-            const item=results[index];preview.empty();
-            if(item.images.length){for(const face of item.images)preview.createEl('img',{attr:{src:face.url,alt:face.name}});}
-            else preview.createDiv({cls:'miau-decks-art-label',text:'Sem imagem original disponível.'});
-            caption.setText(item.label+' · '+(index+1)+' de '+results.length+(more&&source<5?' (mais disponíveis)':''));
-            previous.disabled=saving||busy||index===0;
-            next.disabled=saving||busy||(index===results.length-1&&(!more||source>=5));
-            use.disabled=saving||busy||!loaded||JSON.stringify(row.preferredArt??null)!==baseline;
-            reset.disabled=saving||JSON.stringify(row.preferredArt??null)!==baseline;
+            const focused=picker.ownerDocument.activeElement?.dataset?.printingId;
+            grid.empty();
+            for(const item of results.slice(0,visible)){
+                const chosen=item.printingId===activeItem().printingId;
+                const tile=grid.createEl('button',{cls:'miau-decks-art-tile',attr:{type:'button','aria-label':'Comparar '+item.label+(chosen?' (em uso)':''),'aria-pressed':String(chosen)}});
+                tile.dataset.printingId=item.printingId;
+                const thumbs=tile.createDiv({cls:'miau-decks-art-thumbs'});
+                for(const face of item.thumbs)thumbs.createEl('img',{attr:{src:face.url,alt:face.name,loading:'lazy',decoding:'async'}});
+                tile.createEl('span',{text:item.label});
+                if(chosen)tile.createEl('small',{text:'Em uso'});
+                tile.disabled=saving||busy||!unchanged();
+                tile.onclick=()=>openComparison(item);
+            }
+            loadMore.hidden=visible>=results.length&&(!more||source>=5);
+            loadMore.disabled=saving||busy;
+            reset.disabled=saving||!unchanged();
             cancel.disabled=saving;
-            if(root.ownerDocument){const shell=modal.modalEl??picker.closest('.modal');for(const b of shell?.querySelectorAll?.('.browser-modal-close,.modal-close-button')||[])b.setAttribute('aria-disabled',String(saving));}
+            setCloseState(modal,saving);
+            if(comparison){
+                comparison.use.disabled=saving||busy||!loaded||!unchanged();
+                comparison.reset.disabled=saving||!unchanged();
+                comparison.cancel.disabled=saving;
+                setCloseState(comparison.modal,saving);
+            }else if(focused)focusTile(focused);
         };
         const repaint=()=>{
             if(!selectionCurrent())return;
@@ -992,70 +1017,81 @@ class MiauDecksView extends obsidian_1.ItemView {
         };
         const save=async pref=>{
             if(!current()||saving||this.savingArt||this.savingSuggestion||this.savingCommanders)return;
-            if(JSON.stringify(row.preferredArt??null)!==baseline){status.setText('A arte mudou. Feche e abra novamente.');return;}
+            if(JSON.stringify(row.preferredArt??null)!==baseline){status.setText('A arte mudou. Feche e abra novamente.');comparison?.status.setText('A arte mudou. Feche e abra novamente.');return;}
             if(pref&&pref.printingId===c.id)pref=null;
             const old=row.preferredArt;
             if(JSON.stringify(old??null)===JSON.stringify(pref)){modal.close();return;}
-            this.savingArt=true;saving=true;status.setText('Salvando arte…');render();
+            this.savingArt=true;saving=true;status.setText('Salvando arte…');comparison?.status.setText('Salvando arte…');render();
             if(pref)row.preferredArt=pref;else delete row.preferredArt;
             try{await this.plugin.persistDecks();}
             catch(_){
                 if((pref&&row.preferredArt===pref)||(!pref&&row.preferredArt===undefined)){
                     if(old===undefined)delete row.preferredArt;else row.preferredArt=old;
                 }
-                if(current())status.setText('Não foi possível salvar. A arte anterior foi mantida.');
+                if(current()){status.setText('Não foi possível salvar. A arte anterior foi mantida.');comparison?.status.setText('Não foi possível salvar. A arte anterior foi mantida.');}
                 return;
             }finally{saving=false;this.savingArt=false;if(current())render();}
             if(!closed)modal.close();repaint();
         };
-        const load=async(page,advance=false)=>{
-            if(busy||saving||!current())return;
+        const openComparison=item=>{
+            if(!current()||saving||busy||comparison||!unchanged())return;
+            const child=new S.Modal(this.app),hostClose=child.close.bind(child),panel=child.contentEl;
+            const state={modal:child,hostClose,item};comparison=state;
+            child.close=()=>{if(saving)return;closeComparison();focusTile(item.printingId);};
+            child.onClose=()=>{if(comparison===state)comparison=null;panel.empty();if(current()&&!comparison)focusTile(item.printingId);};
+            child.onOpen=()=>{
+                panel.empty();panel.addClass('miau-decks-art-picker');
+                (child.modalEl??panel.closest('.modal'))?.addClass('miau-decks-art-compare-shell');
+                panel.createEl('h2',{text:'Comparar artes · '+c.name});
+                const columns=panel.createDiv({cls:'miau-decks-art-compare'});
+                for(const [heading,entry] of [['Arte em uso',activeItem()],['Arte candidata',item]]){
+                    const column=columns.createDiv({cls:'miau-decks-art-column'});
+                    column.createEl('h3',{text:heading});
+                    column.createEl('p',{text:entry.label});
+                    const imageBox=column.createDiv({cls:'miau-decks-art-preview'});
+                    for(const face of entry.images){const image=imageBox.createEl('img',{attr:{src:face.url,alt:face.name}});attachArtworkCopy(image,face.url);}
+                    if(!entry.images.length)imageBox.createEl('p',{text:'Sem imagem disponível.'});
+                }
+                state.status=panel.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
+                const actions=panel.createDiv({cls:'miau-decks-art-actions'});
+                state.use=actions.createEl('button',{cls:'mod-cta',text:'Usar esta arte',attr:{type:'button'}});state.use.onclick=()=>save(item.pref);
+                state.reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});state.reset.onclick=()=>save(null);
+                state.cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}});state.cancel.onclick=()=>child.close();
+                panel.onkeydown=e=>{if(e.key==='Escape'&&saving){e.preventDefault();e.stopPropagation?.();}};
+                child.modalEl?.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+                render();state.cancel.focus?.();
+            };
+            child.open();
+        };
+        const load=async page=>{
+            if(busy||saving||!current()||comparison)return;
             busy=true;status.setText('Buscando artes no Scryfall…');render();
             try{
                 const data=await this.printPage(oracle,page);if(!current())return;
-                const seen=new Set(results.map(x=>x.printingId)),start=results.length;
+                const seen=new Set(results.map(x=>x.printingId));
                 for(const pref of data.cards)if(!seen.has(pref.printingId)){
                     seen.add(pref.printingId);
-                    results.push({printingId:pref.printingId,pref,label:pref.edition+' #'+pref.collector,images:pref.images.map(f=>({name:f.name,url:f.large||f.normal}))});
+                    results.push({printingId:pref.printingId,pref,label:pref.edition+' #'+pref.collector,images:pref.images.map(f=>({name:f.name,url:f.large||f.normal})),thumbs:pref.images.map(f=>({name:f.name,url:f.small||f.normal}))});
                 }
                 source=page;more=data.more;loaded=true;
-                if(advance&&results.length>start)index=start;
                 status.setText(more&&source>=5?'Limite de 5 páginas consultadas.':results.length===1?'Nenhuma outra arte disponível.':'Artes disponíveis: '+results.length);
             }catch(e){
                 if(current()){more=false;status.setText(e.status===429?'Limite temporário do Scryfall. Tente mais tarde.':'Não foi possível buscar artes. Arte atual mantida.');}
             }finally{busy=false;if(current())render();}
         };
-        const move=direction=>{
-            if(!current()||saving||busy)return;
-            const target=index+direction;
-            if(target>=0&&target<results.length){index=target;render();return;}
-            if(direction>0&&!busy&&more&&source<5)return load(source+1,true);
-        };
         modal.onOpen=()=>{
             picker.empty();picker.addClass('miau-decks-art-picker');
             (modal.modalEl??picker.closest('.modal'))?.addClass('miau-decks-art-shell');
             picker.createEl('h2',{text:'Outras artes · '+c.name});
-            picker.createEl('p',{text:'Escolha apenas a imagem. Carta, edição, quantidade, funções e preços do deck permanecem os mesmos.'});
-            const carousel=picker.createDiv({cls:'miau-decks-art-carousel'});
-            previous=carousel.createEl('button',{cls:'miau-decks-art-arrow',text:'‹',attr:{type:'button','aria-label':'Arte anterior',title:'Arte anterior'}});
-            preview=carousel.createDiv({cls:'miau-decks-art-preview',attr:{'aria-label':'Prévia da arte'}});
-            next=carousel.createEl('button',{cls:'miau-decks-art-arrow',text:'›',attr:{type:'button','aria-label':'Próxima arte',title:'Próxima arte'}});
-            previous.onclick=()=>move(-1);next.onclick=()=>move(1);
-            caption=picker.createDiv({cls:'miau-decks-art-caption',attr:{'aria-live':'polite'}});
+            picker.createEl('p',{text:'Escolha uma miniatura para comparar. Carta, edição, quantidade, funções e preços do deck permanecem os mesmos.'});
+            grid=picker.createDiv({cls:'miau-decks-art-grid',attr:{'aria-label':'Impressões disponíveis'}});
             status=picker.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
+            loadMore=picker.createEl('button',{text:'Mostrar mais artes',attr:{type:'button'}});
+            loadMore.onclick=()=>{if(!current()||busy||saving||comparison)return;visible+=48;if(visible>results.length&&more&&source<5)return load(source+1);render();};
             const actions=picker.createDiv({cls:'miau-decks-art-actions'});
-            use=actions.createEl('button',{cls:'mod-cta',text:'Usar arte',attr:{type:'button'}});use.onclick=()=>save(results[index].pref);
             reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});reset.onclick=()=>save(null);
             cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}});cancel.onclick=()=>modal.close();
-            picker.onkeydown=e=>{
-                if(e.key==='Escape'&&saving){e.preventDefault();e.stopPropagation?.();return;}
-                if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||!['ArrowLeft','ArrowRight'].includes(e.key))return;
-                e.preventDefault();e.stopPropagation?.();move(e.key==='ArrowLeft'?-1:1);
-            };
-            let touch=null;
-            preview.onpointerdown=e=>{if(e.pointerType==='touch'&&e.isPrimary)touch={id:e.pointerId,x:e.clientX,y:e.clientY};};
-            preview.onpointercancel=()=>{touch=null;};
-            preview.onpointerup=e=>{if(!touch||touch.id!==e.pointerId)return;const x=e.clientX-touch.x,y=e.clientY-touch.y;touch=null;if(Math.abs(x)>=45&&Math.abs(x)>Math.abs(y)*1.3){e.preventDefault();move(x<0?1:-1);}};
+            picker.onkeydown=e=>{if(e.key==='Escape'&&saving){e.preventDefault();e.stopPropagation?.();}};
             modal.modalEl?.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
             render();cancel.focus?.();load(1);
         };

@@ -219,10 +219,19 @@ body .modal-container .modal.miau-decks-art-shell,.miau-decks-art-shell.modal{--
 .miau-decks-art-picker{display:grid;gap:10px;min-width:0;color:var(--text-normal);}
 .miau-decks-art-picker h2,.miau-decks-art-picker p{margin:0;overflow-wrap:anywhere;}
 .miau-decks-art-picker p{font-size:13px;color:var(--text-muted);}
-.miau-decks-art-carousel{display:grid;grid-template-columns:minmax(34px,44px) minmax(0,1fr) minmax(34px,44px);gap:6px;align-items:center;min-width:0;}
-.miau-decks-art-picker .miau-decks-art-arrow{font-size:30px;line-height:1;width:100%;height:44px;padding:0;border-radius:10px;background:var(--background-secondary);border:1px solid var(--background-modifier-border);}
-.miau-decks-art-picker .miau-decks-art-arrow:focus-visible,.miau-decks-art-picker button:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:2px;}
-.miau-decks-art-preview{display:flex;justify-content:center;align-items:center;gap:6px;min-height:150px;min-width:0;touch-action:pan-y;}
+.miau-decks-art-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr));gap:8px;align-items:stretch;min-width:0;}
+.miau-decks-art-picker .miau-decks-art-tile{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0;min-height:0;height:auto;padding:6px;border:1px solid var(--background-modifier-border);border-radius:10px;background:var(--background-secondary);white-space:normal;overflow-wrap:anywhere;}
+.miau-decks-art-tile[aria-pressed=true]{border-color:var(--interactive-accent);}
+.miau-decks-art-thumbs{width:100%;display:flex;gap:3px;justify-content:center;align-items:center;min-width:0;}
+.miau-decks-art-thumbs img{width:100%;max-width:132px;aspect-ratio:63/88;object-fit:contain;border-radius:5px;min-width:0;}
+.miau-decks-art-thumbs img:nth-child(1):nth-last-child(2),.miau-decks-art-thumbs img:nth-child(2){max-width:calc((100% - 3px)/2);}
+.miau-decks-art-tile small{color:var(--interactive-accent);font-weight:700;}
+body .modal-container .modal.miau-decks-art-compare-shell,.miau-decks-art-compare-shell.modal{--dialog-width:min(94vw,860px);--dialog-max-width:94vw;width:var(--dialog-width);max-width:var(--dialog-max-width);}
+.miau-decks-art-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start;}
+.miau-decks-art-column{display:grid;gap:5px;min-width:0;text-align:center;}
+.miau-decks-art-column h3{margin:0;font-size:15px;overflow-wrap:anywhere;}
+.miau-decks-art-picker button:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:2px;}
+.miau-decks-art-preview{display:flex;justify-content:center;align-items:center;gap:6px;min-height:100px;min-width:0;}
 .miau-decks-art-preview img{display:block;object-fit:contain;min-width:0;max-width:100%;height:auto;max-height:min(48vh,420px);border-radius:10px;}
 .miau-decks-art-preview img:nth-child(1):nth-last-child(2),.miau-decks-art-preview img:nth-child(2){max-width:calc((100% - 6px)/2);}
 .miau-decks-art-caption,.miau-decks-art-status{text-align:center;overflow-wrap:anywhere;line-height:1.4;}
@@ -231,7 +240,7 @@ body .modal-container .modal.miau-decks-art-shell,.miau-decks-art-shell.modal{--
 .miau-decks-art-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:stretch;}
 .miau-decks-art-actions button{min-height:38px;white-space:normal;height:auto;padding:5px 12px;border-radius:9px;}
 .miau-decks-art-actions .mod-cta{background:var(--interactive-accent);color:var(--text-on-accent);}
-@media(max-width:380px){.miau-decks-art-carousel{grid-template-columns:34px minmax(0,1fr) 34px;gap:4px;}.miau-decks-art-preview{min-height:100px;}.miau-decks-art-actions button{flex:1 1 135px;}.miau-decks-art-picker{gap:6px;}}
+@media(max-width:380px){.miau-decks-art-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}.miau-decks-art-compare{gap:5px;}.miau-decks-art-column h3{font-size:12px;}.miau-decks-art-actions button{flex:1 1 135px;}.miau-decks-art-picker{gap:6px;}}
 /* Compact quotes directly after card information, never a third grid panel. */
 .miau-decks-view .miau-decks-detail-info .miau-decks-quote-area{display:flex;gap:6px;flex-direction:column;margin-top:10px;width:100%;min-width:0;align-self:auto;}
 .miau-decks-view .miau-decks-detail-info .miau-decks-prices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr));gap:6px;align-items:stretch;margin:0;}
