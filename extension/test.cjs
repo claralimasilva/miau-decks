@@ -785,6 +785,26 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
       .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
     assert.equal(await decorativeIcon.textContent(), '▥');
+    const beforePresentation=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const groupNames=await page.locator('.miau-decks-section-title').allTextContents();
+    const countGrid=await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count();
+    await click('Pilha');
+    assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.miau-decks-stack-card').count(),countGrid);
+    assert.deepEqual(await page.locator('.miau-decks-section-title').allTextContents(),groupNames);
+    await page.getByLabel('Densidade da pilha').selectOption('wide');
+    assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
+    const pileCard=page.getByRole('button',{name:'Ampliar Líder de Teste',exact:true}).filter({has:page.locator('.miau-decks-stack-title')});
+    await pileCard.click({position:{x:10,y:10}});
+    const pileZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    await pileZoom.getByRole('heading',{name:'Líder de Teste'}).waitFor();
+    await pileZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await pileZoom.waitFor({state:'hidden'});
+    assert.equal(await pileCard.evaluate(el=>document.activeElement===el),true);
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforePresentation);
+    assert.deepEqual(requests,['fixture-session-token']);
+    await click('Grade');
+    assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),countGrid);
     await captureStoreScreenshot(page);
     const beforeAnalysis = await page.evaluate(async () =>
       (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
@@ -837,11 +857,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await duplicate.getByText('Miau Decks já está aberto em outra aba.').waitFor();
     await duplicate.close();
 
+    await click('Pilha');
     await page.close();
     const reopened = context.waitForEvent('page');
     await worker.evaluate(() => openDecks());
     page = await reopened;
     await page.getByText(/1\/4 na coleção/).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
+    await click('Grade');
     await context.close();
 
     await launch();
