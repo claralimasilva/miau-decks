@@ -849,7 +849,14 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await pileCard.click({position:{x:10,y:10}});
     const currentPileDetail=page.locator('.miau-decks-detail');
     await currentPileDetail.getByRole('heading',{name:'Líder de Teste',exact:true}).waitFor();
-    assert.ok(await currentPileDetail.getByRole('button',{name:'Ampliar Líder de Teste',exact:true}).isVisible());
+    // This fixture has a confirmed preferred printing with real synthetic
+    // image URLs. Wait for the newly rendered image instead of checking
+    // isVisible synchronously during the detail rebuild.
+    const leaderZoom=currentPileDetail.getByRole('button',{name:'Ampliar Líder de Teste',exact:true});
+    await leaderZoom.waitFor({state:'visible'});
+    const leaderZoomImage=leaderZoom.locator('img');await leaderZoomImage.evaluate(img=>img.decode());
+    assert.equal(await leaderZoomImage.getAttribute('src'),preferredPrinting.card_faces[0].image_uris.normal);
+    assert.ok(await currentPileDetail.getByRole('button',{name:'Comentar carta',exact:true}).isVisible());
     assert.ok(await pileCard.evaluate(el=>el.classList.contains('is-selected')));
     assert.equal(await pileCard.evaluate(el=>document.activeElement===el),true);
     assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforePresentation);
@@ -1169,14 +1176,16 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const pileDetail=page.locator('.miau-decks-detail');
     await pileDetail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
     assert.equal(await pileDetail.getByLabel('Quantidade que tenho').inputValue(),'0');
-    assert.ok(await pileDetail.getByRole('button',{name:'Ampliar Pilha A',exact:true}).isVisible());
+    const zoomA=pileDetail.getByRole('button',{name:'Ampliar Pilha A',exact:true});await zoomA.waitFor({state:'visible'});
+    const zoomAImage=zoomA.locator('img');await zoomAImage.evaluate(img=>img.decode());assert.equal(await zoomAImage.getAttribute('src'),cards.find(c=>c.name==='Pilha A').image_uris.normal);
     assert.equal(await first.evaluate(el=>document.activeElement===el),true);
     await page.keyboard.press('Tab');
     assert.equal(await second.evaluate(el=>document.activeElement===el),true);
     await second.press('Enter');
     await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     assert.ok(await second.evaluate(el=>el.classList.contains('is-selected')));
-    assert.ok(await pileDetail.getByRole('button',{name:'Ampliar Pilha B',exact:true}).isVisible());
+    const zoomB=pileDetail.getByRole('button',{name:'Ampliar Pilha B',exact:true});await zoomB.waitFor({state:'visible'});
+    const zoomBImage=zoomB.locator('img');await zoomBImage.evaluate(img=>img.decode());assert.equal(await zoomBImage.getAttribute('src'),cards.find(c=>c.name==='Pilha B').image_uris.normal);
     await second.press('Space');
     await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     assert.equal(await second.evaluate(el=>document.activeElement===el),true);

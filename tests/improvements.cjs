@@ -63,7 +63,9 @@ assert.equal(rankImprovements([card('Colorless',[])],improvementContext([{name:'
     const btn=name=>Array.from(doc.querySelectorAll('button')).find(b=>b.textContent===name);
     btn('Melhorias').onclick();assert.equal(calls,0);
     const categories=doc.querySelector('select[aria-label="Categoria de melhoria"]');
-    assert.equal(categories.value,'recommended');
+    const selectedCategories=Array.from(categories.querySelectorAll('option')).filter(option=>option.hasAttribute('selected')||option.selected===true);
+    assert.equal(selectedCategories.length,1);assert.equal(selectedCategories[0].textContent,'Recomendadas para este deck');
+    assert.equal(modal.improvementCategory,'recommended');
     assert.match(categories.textContent,/Recomendadas para este deck/);assert.match(categories.textContent,/Todas as categorias/);
     assert.match(doc.querySelector('.miau-decks-improvement-recommendations').textContent,/deck principal/);
     assert.equal(doc.querySelector('a[href="https://edhrec.com/recs"]').textContent,'Abrir EDHREC Recs');
