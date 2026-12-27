@@ -242,7 +242,9 @@ class BrowserDecksView extends MiauDecksView {
   render(options) {
     super.render(options);
     const toolbar = this.contentEl.querySelector('.miau-decks-toolbar');
-    toolbar.createEl('button', { text: 'Ajustes' }).onclick = () => new BrowserSettings(this).open();
+    const settings = toolbar.createEl('button', { cls: 'miau-decks-settings-button', attr: { type: 'button', title: 'Ajustes', 'aria-label': 'Ajustes' } });
+    drawIcon(settings, 'settings');
+    settings.onclick = () => new BrowserSettings(this).open();
   }
 }
 

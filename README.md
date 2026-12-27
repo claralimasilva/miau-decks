@@ -1,6 +1,14 @@
-# Miau Decks 0.3.22
+# Miau Decks 0.3.23
 
 **Desenvolvido por: Clara Cavalcante**
+
+## Versão 0.3.23
+
+- A Pilha se adapta à largura disponível ao redimensionar o painel, mantendo uma coluna por tipo de carta e o destaque ao passar o mouse.
+- O quadro **Comandante e lacunas** tem rolagem própria. Moeda, valor máximo e informações de câmbio aparecem apenas ao marcar **Limitar preço**; desmarcar preserva os ajustes para uso futuro.
+- Botão de comentário quadrado arredondado; **Marcar que tenho** em lilás e **Tenho a carta** com marca de confirmação e cor roxa.
+- O link **Ver na LigaMagic** fica no fim da barra de ações da carta ampliada. Na extensão, **Ajustes** é acessível pelo ícone de engrenagem.
+- Sem alterações nas permissões, formatos de backup ou sincronização.
 
 ## Versão 0.3.22
 

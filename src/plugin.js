@@ -512,9 +512,9 @@ function parsePtaxResponse(data,day=localDay()){
 const validManualRate=value=>{const parsed=improvementNumber(value);return parsed!==null&&parsed>0?parsed:null;};
 function normalUsd(card){const value=card?.prices?.usd;return (typeof value==='string'||typeof value==='number')?improvementNumber(value):null;}
 function improvementBudget(settings,quote=null){
-    const manual=validManualRate(settings.rate),official=cleanPtax(quote);
-    const validRate=settings.currency==='BRL'?(manual??(official?.fetchedDay===localDay()?official.value:null)):null;
-    const max=improvementNumber(settings.max),active=!!settings.enabled;
+    const active=!!settings.enabled,manual=validManualRate(settings.rate),official=cleanPtax(quote);
+    const validRate=active&&settings.currency==='BRL'?(manual??(official?.fetchedDay===localDay()?official.value:null)):null;
+    const max=improvementNumber(settings.max);
     let error=active&&(max===null||max<0)?'Informe um teto válido.':active&&settings.currency==='BRL'&&!validRate?'A cotação não está disponível. Informe uma taxa manual para estimar o teto.':'';
     const maxUsd=!active||error?null:settings.currency==='BRL'?max/validRate:max;
     if(active&&!error&&!Number.isFinite(maxUsd))error='Teto ou cotação fora do intervalo válido.';
@@ -1152,6 +1152,11 @@ class MiauDecksView extends obsidian_1.ItemView {
             const cat = this.displayCategory(card);
             (groups.get(cat)||groups.get('Outros')).push(card);
         }
+        // The pane width, rather than the window width, sets card size.
+        // A minimum card width keeps the type columns readable; more types
+        // can still overflow horizontally without splitting a category.
+        if(pile)root.style.setProperty('--miau-pile-columns',String(Math.max(1,[...groups.values()].filter(cards=>cards.length).length)));
+        else root.style.removeProperty('--miau-pile-columns');
         for (const [label, cards] of groups) {
             if (!cards.length) continue;
             cards.sort((a, b) => a.name.localeCompare(b.name));
@@ -1234,8 +1239,7 @@ class MiauDecksView extends obsidian_1.ItemView {
                 if(e.pointerType!=='mouse'||this.bulkSelection||!img.complete||!img.naturalWidth||img.hidden||!img.getAttribute('src'))return;
                 leave();
                 hover=root.createEl('img',{cls:'miau-decks-stack-hover',attr:{src:img.currentSrc||img.getAttribute('src'),alt:'','aria-hidden':'true'}});
-                hover.style.top=tile.offsetTop+'px';hover.style.left=tile.offsetLeft+'px';
-                hover.style.width=tile.offsetWidth+'px';hover.style.height=tile.offsetHeight+'px';
+                hover.style.top=tile.offsetTop+'px';
             };
             tile.onpointerleave=leave;tile.onpointercancel=leave;
         }
@@ -1283,7 +1287,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         right.createDiv({cls:'miau-decks-oracle',text:c.oracle_text||c.card_faces?.map(f=>f.oracle_text||'').join('\n\n')||''});
         if(row){
             const actions=right.createDiv({cls:'miau-decks-actions'});
-            const own=actions.createEl('button',{cls:'miau-decks-own',text:owned(row)===row.count?'✓ Tenho a carta':'Tenho a carta',attr:{'aria-pressed':String(owned(row)===row.count)}});
+            const own=actions.createEl('button',{cls:'miau-decks-own',text:owned(row)===row.count?'✓ Tenho a carta':'Marcar que tenho',attr:{'aria-pressed':String(owned(row)===row.count)}});
             own.onclick=async()=>{row.owned=owned(row)===row.count?0:row.count;await this.saveRow(row);};
             if(row.count>1){const label=actions.createEl('label',{cls:'miau-decks-owned-count',text:'Tenho '});const n=label.createEl('input',{type:'number',attr:{min:'0',max:String(row.count),step:'1','aria-label':'Quantidade que tenho'}});n.value=String(owned(row));n.onchange=async()=>{row.owned=Math.max(0,Math.min(row.count,Math.trunc(Number(n.value)||0)));await this.saveRow(row);};label.createSpan({text:` / ${row.count}`});}
             const note=actions.createEl('button',{cls:'miau-decks-comment-button',attr:{type:'button',title:'Comentar carta','aria-label':'Comentar carta'}});S.setIcon?.(note.createSpan({cls:'miau-decks-comment-icon',attr:{'aria-hidden':'true'}}),'message-circle');
@@ -1724,7 +1728,7 @@ function mergeDeckRows(rows) { const map = new Map(); for (const r of rows) {
 class DeckAnalysisModal extends S.Modal {
     constructor(app,getStats,getCard,saveRoles,getImprovementData){super(app);this.getStats=getStats;this.getCard=getCard;this.saveRoles=saveRoles;this.getImprovementData=getImprovementData;this.improvementSelection=['',''];this.improvementCategory='recommended';this.improvementPage=0;this.improvementResults=null;this.improvementStatus='';this.improvementBusy=false;this.improvementEpoch=0;this.improvementConfirmation=null;this.improvementConfirmBusy=false;this.improvementDetail=null;this.improvementBudget={enabled:false,currency:'USD',max:'',rate:''};this.detailed=false;this.section="overview";this.roleKey=null;this.rolePage=0;this.guidePage=0;this.drag=null;this.saving=false;this.closed=false;}
     onOpen(){this.configureDismissal?.({label:'Fechar análise',canDismiss:()=>!this.saving&&!this.drag&&!this.improvementConfirmBusy&&!this.improvementConfirmation&&!this.additionBusy&&!this.additionState&&!this.improvementDetail});this.render();}
-    render(){const root=this.contentEl;root.empty();root.addClass('miau-decks-analysis');(this.modalEl??root.closest('.modal'))?.addClass('miau-decks-analysis-shell');const d=this.getStats();root.createEl('h2',{text:'Análise do deck'});root.createEl('p',{cls:'miau-decks-analysis-note',text:'Inclui deck principal e comandante; não inclui sideboard. Contagem por cópias.'});const tabs=root.createDiv({cls:'miau-decks-analysis-tabs'});for(const [id,label] of [['overview','Visão geral'],['roles','Funções'],['guide','Regras'],['improvements','Melhorias']]){const b=tabs.createEl('button',{text:label,attr:{'aria-pressed':String(this.section===id)}});b.onclick=()=>{if(this.section==='improvements'&&id!==this.section)this.clearImprovements();this.section=id;this.render();};}if(this.section==='improvements'){this.renderImprovements(root,d);return;}if(this.section==='roles'){this.renderRoles(root,d);return;}if(this.section==='guide'){this.renderGuide(root);return;}const metrics=root.createDiv({cls:'miau-decks-analysis-summary'});
+    render(){const root=this.contentEl,controlsScroll=root.querySelector('.miau-decks-improvements-controls')?.scrollTop||0;root.empty();root.addClass('miau-decks-analysis');(this.modalEl??root.closest('.modal'))?.addClass('miau-decks-analysis-shell');const d=this.getStats();root.createEl('h2',{text:'Análise do deck'});root.createEl('p',{cls:'miau-decks-analysis-note',text:'Inclui deck principal e comandante; não inclui sideboard. Contagem por cópias.'});const tabs=root.createDiv({cls:'miau-decks-analysis-tabs'});for(const [id,label] of [['overview','Visão geral'],['roles','Funções'],['guide','Regras'],['improvements','Melhorias']]){const b=tabs.createEl('button',{text:label,attr:{'aria-pressed':String(this.section===id)}});b.onclick=()=>{if(this.section==='improvements'&&id!==this.section)this.clearImprovements();this.section=id;this.render();};}if(this.section==='improvements'){this.renderImprovements(root,d);const controls=root.querySelector('.miau-decks-improvements-controls');if(controls&&!this.improvementConfirmation)controls.scrollTop=controlsScroll;return;}if(this.section==='roles'){this.renderRoles(root,d);return;}if(this.section==='guide'){this.renderGuide(root);return;}const metrics=root.createDiv({cls:'miau-decks-analysis-summary'});
         for(const [label,value] of [['Cartas',d.total],['Terrenos',d.land],['Mana média',d.manaAvg===null?'—':d.manaAvg.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})],['Tenho',`${d.have}/${d.total}`]]){const box=metrics.createDiv({cls:'miau-decks-analysis-metric'});box.createSpan({text:label});box.createEl('strong',{text:String(value)});}
         if(d.unknown||d.curveUnknown)root.createDiv({cls:'miau-decks-analysis-note',text:`Metadados ausentes de ${d.unknown} cartas; custo de mana ausente em ${d.curveUnknown} conhecidas. Dados faltantes não contam como mana zero.`});
         const overview=root.createDiv({cls:'miau-decks-analysis-panels'});const colorPanel=overview.createDiv({cls:'miau-decks-analysis-panel'}),manaPanel=overview.createDiv({cls:'miau-decks-analysis-panel'});colorPanel.createEl('h3',{text:'Distribuição de cores'});colorPanel.createEl('p',{cls:'miau-decks-analysis-note',text:'Identidade de cor: cartas multicoloridas formam um único grupo. Terrenos são separados.'});const bars=colorPanel.createDiv({cls:'miau-decks-color-bars'});const max=Math.max(1,...Object.values(d.colors));for(const [k,label] of COLOR_GROUPS){if(!d.colors[k])continue;const row=bars.createDiv({cls:'miau-decks-color-row'});row.createDiv({text:label});const track=row.createDiv({cls:'miau-decks-color-track'});const bar=track.createDiv({cls:'miau-decks-color-fill',attr:{'data-color':k}});bar.style.width=(d.colors[k]/max*100)+'%';row.createDiv({cls:'miau-decks-color-count',text:`${d.colors[k]} · ${Math.round(d.colors[k]/Math.max(1,d.total)*100)}%`});}
@@ -1765,7 +1769,7 @@ class DeckAnalysisModal extends S.Modal {
         const liveQuery=!ctx.error&&improvementQuery(ctx,this.improvementCategory);
         if(this.improvementQueryKey&&this.improvementQueryKey!==liveQuery)this.clearImprovements();
         const layout=root.createDiv({cls:'miau-decks-improvements-layout'});
-        const controls=layout.createDiv({cls:'miau-decks-analysis-panel miau-decks-improvements-controls'});
+        const controls=layout.createDiv({cls:'miau-decks-analysis-panel miau-decks-improvements-controls',attr:{role:'region','aria-label':'Comandante e lacunas',tabindex:'0'}});
         const results=layout.createDiv({cls:'miau-decks-analysis-panel'});
         controls.createEl('h3',{text:'Comandante e lacunas'});
         if(data.canUndoSuggestion?.()){const undo=controls.createEl('button',{text:'Desfazer última alteração'});undo.onclick=async()=>{undo.disabled=true;try{await data.undoSuggestion();}finally{if(!this.closed)this.render();}};controls.createEl('small',{text:'Desfazer restaura a lista anterior nesta sessão, inclusive notas e coleção.'});}
@@ -1810,20 +1814,22 @@ class DeckAnalysisModal extends S.Modal {
         }else if(this.improvementCategory==='all')controls.createEl('small',{text:'Uma página do catálogo por consulta, com funções identificadas no texto Oracle. Stax e categorias sem identificação automática continuam para classificação manual.'});
         const budgetBox=controls.createDiv({cls:'miau-decks-improvements-budget'});
         const budgetLabel=budgetBox.createEl('label');const toggle=budgetLabel.createEl('input',{type:'checkbox',attr:{'aria-label':'Limitar preço das sugestões'}});toggle.checked=this.improvementBudget.enabled;budgetLabel.createSpan({text:'Limitar preço'});
-        toggle.onchange=()=>{this.improvementBudget.enabled=toggle.checked;this.improvementDetail=null;this.render();this.maybeLoadExchange(data);};
+        toggle.onchange=()=>{this.improvementBudget.enabled=toggle.checked;this.improvementDetail=null;this.render();if(this.improvementBudget.enabled)this.maybeLoadExchange(data);};
+        const exchange=this.improvementBudget.enabled?(data.exchangeStatus?.()||{}):{};
+        if(this.improvementBudget.enabled){
         const fields=budgetBox.createDiv({cls:'miau-decks-improvements-budget-fields'});
         const currencyLabel=fields.createEl('label');currencyLabel.createSpan({text:'Moeda'});const currency=currencyLabel.createEl('select',{attr:{'aria-label':'Moeda do teto'}});
         for(const [k,label] of [['USD','USD'],['BRL','R$ estimado']])currency.createEl('option',{text:label,value:k}).selected=this.improvementBudget.currency===k;
         currency.disabled=!this.improvementBudget.enabled;currency.onchange=()=>{this.improvementBudget.currency=currency.value;this.improvementDetail=null;this.render();this.maybeLoadExchange(data);};
         const maxLabel=fields.createEl('label');maxLabel.createSpan({text:'Até'});const max=maxLabel.createEl('input',{type:'text',attr:{'aria-label':'Teto de preço',inputmode:'decimal',placeholder:'Valor máximo'}});max.value=this.improvementBudget.max;max.disabled=!this.improvementBudget.enabled;max.onchange=()=>{this.improvementBudget.max=max.value;this.improvementDetail=null;this.render();};
-        const exchange=data.exchangeStatus?.()||{};
         if(this.improvementBudget.currency==='BRL'){const rateLabel=fields.createEl('label',{cls:'miau-decks-budget-rate'});rateLabel.createSpan({text:'Cotação: R$ por US$ 1 (manual opcional)'});const rate=rateLabel.createEl('input',{type:'text',attr:{'aria-label':'Cotação R$/US$',inputmode:'decimal',placeholder:'Automática pelo BCB'}});rate.value=this.improvementBudget.rate;rate.onchange=()=>{this.improvementBudget.rate=rate.value;this.improvementDetail=null;this.render();this.maybeLoadExchange(data);};rateLabel.createEl('small',{text:'Se desejar, informe uma taxa manual.'});}
+        }
         const budget=improvementBudget(this.improvementBudget,exchange.quote);
         if(this.improvementBudget.currency==='BRL'&&this.improvementBudget.enabled){
             const source=budget.rateSource==='manual'?'Cotação manual: R$ '+budget.rate.toLocaleString('pt-BR',{maximumFractionDigits:4})+' por US$ 1.':budget.rateSource==='official'?'PTAX venda • '+budget.officialDate+' • R$ '+budget.rate.toLocaleString('pt-BR',{maximumFractionDigits:4})+' por US$ 1.':exchange.pending?'Consultando PTAX do Banco Central…':exchange.attemptedToday?'PTAX indisponível hoje. '+(exchange.quote?'Última armazenada: '+exchange.quote.date+' (não usada). ':'')+'Informe uma taxa manual.':exchange.quote?'Última PTAX armazenada: '+exchange.quote.date+' (não usada até atualizar).':'Cotação automática do Banco Central, uma consulta por dia.';
             budgetBox.createEl('small',{cls:'miau-decks-ptax-status',text:source});
         }
-        budgetBox.createEl('small',{text:budget.error&&!exchange.pending?budget.error:'Preço normal internacional do Scryfall. R$ é estimativa de câmbio, não preço de lojas brasileiras.'});
+        if(this.improvementBudget.enabled)budgetBox.createEl('small',{text:budget.error&&!exchange.pending?budget.error:'Preço normal internacional do Scryfall. R$ é estimativa de câmbio, não preço de lojas brasileiras.'});
         const query=liveQuery;
         const search=controls.createEl('button',{cls:'mod-cta miau-decks-improvements-search',text:this.improvementBusy?'Buscando…':'Buscar melhorias',attr:{type:'button'}});
         search.disabled=!!ctx.error||!query||this.improvementBusy||!!budget.error;
@@ -1926,7 +1932,7 @@ class DeckAnalysisModal extends S.Modal {
     }
     async maybeLoadExchange(data){
         if(this.closed||this.improvementBudget.currency!=='BRL'||!this.improvementBudget.enabled||validManualRate(this.improvementBudget.rate)!==null||!data.refreshExchange)return;
-        const pending=data.refreshExchange();if(!this.closed)this.render();try{await pending;}catch(_){}if(!this.closed&&this.section==='improvements'&&this.improvementBudget.currency==='BRL')this.render();
+        const pending=data.refreshExchange();if(!this.closed)this.render();try{await pending;}catch(_){}if(!this.closed&&this.section==='improvements'&&this.improvementBudget.enabled&&this.improvementBudget.currency==='BRL')this.render();
     }
     async searchImprovements(data,ctx,query,more=false){
         if(!query||query!==improvementQuery(ctx,this.improvementCategory)||ctx.error||this.improvementBusy||this.closed)return;
@@ -2028,13 +2034,13 @@ class CardZoomModal extends S.Modal {
         if(!faces.length)root.createEl('p',{text:'Imagem indisponível.'});
         const links=root.createDiv({cls:'miau-decks-zoom-links',attr:{role:'group','aria-label':'Ações da carta'}});
         for(const [i,{image,face}] of images.entries()){const copy=links.createEl('button',{text:images.length>1?(i?'Copiar verso':'Copiar frente'):'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+face.name}});copy.onclick=()=>copyDisplayedArtwork(image,face.url);}
-        renderLigaCardLink(links,this.card);
         if(typeof this.onArts==='function'&&confirmedPrintSearch(this.card)){
             const arts=links.createEl('button',{text:'Outras artes',attr:{type:'button'}});
             arts.onclick=()=>{if(this.closed||!arts.isConnected)return;const gallery=this.onArts(this.card,arts,this,()=>!this.closed&&root.isConnected&&(typeof this.modalEl?.open!=='boolean'||this.modalEl.open));if(gallery)this.artsModal=gallery;};
         }
         if(this.onViewDetails)links.createEl('button',{text:'Ver ficha',attr:{type:'button'}}).onclick=()=>{const action=this.onViewDetails;this.close();action();};
         links.createEl('button',{text:'Fechar visualização',attr:{type:'button'}}).onclick=()=>this.close();
+        renderLigaCardLink(links,this.card);
     }
     onClose(){this.closed=true;this.artsModal?.close();this.artsModal=null;this.contentEl.empty();if(this.trigger?.isConnected)this.trigger.focus?.();}
 }

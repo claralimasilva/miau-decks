@@ -216,6 +216,7 @@ const icons = {
   'chart-no-axes-column': ['M8 20V10', 'M12 20V4', 'M16 20v-6', 'M4 20v-4', 'M20 20V7'],
   'message-circle': ['M7 19.5 3.5 21l1.3-4.3A8.7 8.7 0 1 1 7 19.5Z'],
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 14h10l1-14', 'M10 10v7', 'M14 10v7'],
+  settings: ['M10 3h4l.5 2.2 1.9 1.1 2.1-.7 2 3.5-1.6 1.5v2.2l1.6 1.5-2 3.5-2.1-.7-1.9 1.1L14 21h-4l-.5-2.2-1.9-1.1-2.1.7-2-3.5 1.6-1.5v-2.2L3.5 9.1l2-3.5 2.1.7 1.9-1.1L10 3Z', 'M15.1 12a3.1 3.1 0 1 1-6.2 0 3.1 3.1 0 0 1 6.2 0Z'],
 };
 function drawIcon(element, icon) {
   const paths = icons[icon]; if (!Array.isArray(paths)) return;
