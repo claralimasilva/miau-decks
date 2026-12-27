@@ -748,7 +748,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']), beforeLoose);
     await click('Importar deck');
     await page.locator('textarea').fill('Commander\n1 Líder de Teste\n\nSideboard\n3 Terreno de Teste');
-    await click('Importar');
+    await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
     await page.waitForFunction(() => document.querySelector('.miau-decks-art')?.naturalWidth > 0);
     await click('Tenho a carta');
@@ -923,7 +923,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await click('Salvar');
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
 
-    await click('Importar');
+    await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar',exact:true}).click();
     await page.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     const input = page.locator('input[aria-label="Arquivo backup JSON"]');
@@ -948,7 +948,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     // Dedicated full-deck synthetic replacement flow. Preview never changes rows or prices.
     await click('Importar deck');
     await page.locator('textarea').fill('99 Terreno de Teste\n\nCommander\n1 Líder de Teste');
-    await click('Importar');
+    await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').waitFor();
     const beforeSwap = await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
@@ -1015,7 +1015,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     // explicit replacement even while the deck still has room.
     await click('Importar deck');
     await page.locator('textarea').fill('2 Terreno de Teste\n\nCommander\n1 Líder de Teste');
-    await click('Importar');
+    await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     const beforeLooseAdd=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await click('Procurar cartas avulsas');
@@ -1055,7 +1055,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.locator('.browser-menu').getByRole('button',{name:'TXT · lista do deck',exact:true}).click();
     const txtBackup=readFileSync(await (await txtDownload).path(),'utf8');
     assert.match(txtBackup,/Commander\n1 Líder de Teste/);assert.match(txtBackup,/1 Terreno de Teste/);assert.doesNotMatch(txtBackup,/Nota|fixture-session-token/);
-    await click('Importar');
+    await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar',exact:true}).click();
     await page.locator('.browser-menu').getByRole('button',{name:'TXT · novo deck',exact:true}).click();
     const txtModal=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck TXT',exact:true})});
     const txtInput=txtModal.getByLabel('Anexar arquivo TXT');
