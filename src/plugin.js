@@ -23,6 +23,79 @@ const S = obsidian_1;
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const artDomains=['cards.scryfall.io','c1.scryfall.com'];
 function artImage(v){const u=safeUrl(v,artDomains);return u&&!new URL(u).port?u:'';}
+function artworkPng(url,doc){
+    return new Promise((resolve,reject)=>{
+        const image=doc.createElement('img');
+        const host=doc.defaultView;
+        let settled=false;
+        const finish=(error,blob)=>{
+            if(settled)return;
+            settled=true;host.clearTimeout(timer);image.onload=null;image.onerror=null;
+            if(error)reject(error);else resolve(blob);
+        };
+        const timer=host.setTimeout(()=>{finish(new Error('Tempo limite da imagem.'));image.removeAttribute('src');},15000);
+        image.crossOrigin='anonymous';image.referrerPolicy='no-referrer';
+        image.onerror=()=>finish(new Error('Imagem inacessível.'));
+        image.onload=()=>{
+            if(settled)return;
+            try{
+                const w=image.naturalWidth,h=image.naturalHeight;
+                if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||w>4096||h>4096||w*h>8388608)throw new Error('Dimensões da imagem inválidas.');
+                const canvas=doc.createElement('canvas');canvas.width=w;canvas.height=h;
+                const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Imagem indisponível.');
+                ctx.drawImage(image,0,0);
+                canvas.toBlob(blob=>finish(blob?null:new Error('PNG indisponível.'),blob),'image/png');
+            }catch(error){finish(error);}
+        };
+        image.src=url;
+    });
+}
+async function copyArtwork(url,doc,{clipboard=doc?.defaultView?.navigator?.clipboard,ClipboardItemType=doc?.defaultView?.ClipboardItem,loadPng=artworkPng}={}){
+    const trusted=artImage(url);
+    if(!trusted||!clipboard?.write||typeof ClipboardItemType!=='function')throw new Error('Cópia de imagem indisponível.');
+    const png=Promise.resolve().then(()=>loadPng(trusted,doc)).then(blob=>{
+        if(!blob||blob.type!=='image/png'||!blob.size)throw new Error('PNG inválido.');
+        return blob;
+    });
+    // Keep write inside the explicit click, before asynchronously obtaining the PNG.
+    png.catch(()=>{});
+    await Promise.all([clipboard.write([new ClipboardItemType({'image/png':png})]),png]);
+}
+async function copyDisplayedArtwork(image,url){
+    try{await copyArtwork(url,image.ownerDocument);new S.Notice('Imagem da carta copiada.');}
+    catch(_){new S.Notice('Não foi possível copiar a imagem da carta neste dispositivo.');}
+}
+function attachArtworkCopy(image,url){
+    if(!S.Menu||!artImage(url))return;
+    let timer=null,start=null,suppressUntil=0,openedAt=0;
+    const host=image.ownerDocument.defaultView;
+    const cancel=()=>{if(timer!==null)host.clearTimeout(timer);timer=null;start=null;};
+    const show=e=>{
+        if(!image.isConnected)return;
+        openedAt=Date.now();
+        const menu=new S.Menu();
+        menu.addItem(item=>{item.setTitle('Copiar imagem da carta');item.setIcon?.('copy');item.onClick(()=>copyDisplayedArtwork(image,url));});
+        menu.showAtMouseEvent(e);
+    };
+    image.addEventListener('contextmenu',e=>{
+        e.preventDefault();e.stopPropagation();if(start||e.pointerType==='touch')suppressUntil=Date.now()+1500;cancel();
+        if(Date.now()-openedAt>1000)show(e);
+    });
+    image.addEventListener('pointerdown',e=>{
+        cancel();if(e.pointerType!=='touch'||!e.isPrimary)return;
+        start={id:e.pointerId,x:e.clientX,y:e.clientY};
+        timer=host.setTimeout(()=>{
+            timer=null;if(!start||!image.isConnected){start=null;return;}
+            suppressUntil=Date.now()+1500;
+            image.dispatchEvent(new host.MouseEvent('contextmenu',{clientX:start.x,clientY:start.y,bubbles:true,cancelable:true}));
+            start=null;
+        },550);
+    });
+    image.addEventListener('pointermove',e=>{if(start&&e.pointerId===start.id&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>10)cancel();});
+    for(const event of ['pointerup','pointercancel','pointerleave','lostpointercapture'])image.addEventListener(event,cancel);
+    image.addEventListener('click',e=>{if(Date.now()<suppressUntil){e.preventDefault();e.stopImmediatePropagation();suppressUntil=0;}},true);
+}
+
 function artPreference(card,oracle){
     if(card?.object!=='card'||!uuid(oracle)||card.oracle_id!==oracle||!uuid(card.id))return null;
     const faces=card.image_uris?[card]:Array.isArray(card.card_faces)?card.card_faces.slice(0,2):[];
@@ -802,7 +875,7 @@ class MiauDecksView extends obsidian_1.ItemView {
     renderCardFace(root,c,row){
         const top=root.createDiv({cls:'miau-decks-detail-top'});
         const left=top.createDiv({cls:'miau-decks-detail-artbox'});
-        const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});zoom.onclick=()=>new CardZoomModal(this.app,c,row).open();}
+        const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});const image=zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});attachArtworkCopy(image,faces[0].url);zoom.onclick=()=>new CardZoomModal(this.app,c,row).open();}
         if(row&&confirmedPrintSearch(c)&&cardAliases(c).includes(canon(row.name))){const select=left.createEl('button',{cls:'miau-decks-art-trigger',text:'Outras artes',attr:{type:'button'}});select.onclick=()=>this.openArtPicker(root,left,select,c,row);if(row.preferredArt?.oracleId===c.oracle_id)left.createDiv({cls:'miau-decks-art-label',text:'Arte preferida · '+row.preferredArt.edition+' #'+row.preferredArt.collector+' (visual apenas)'});}
         const right=top.createDiv({cls:'miau-decks-detail-info'});
         right.createEl('h2',{cls:'miau-decks-name',text:c.name});
@@ -1409,7 +1482,7 @@ class CardRolesModal extends S.Modal {
 }
 class CardZoomModal extends S.Modal {
     constructor(app,card,row=null){super(app);this.card=card;this.row=row;}
-    onOpen(){const root=this.contentEl;root.empty();root.addClass('miau-decks-zoom-modal');root.createEl('h2',{text:this.card.name});for(const f of visualFaces(this.row,this.card,'large'))root.createEl('img',{attr:{alt:f.name,src:f.url}});}
+    onOpen(){const root=this.contentEl;root.empty();root.addClass('miau-decks-zoom-modal');root.createEl('h2',{text:this.card.name});for(const f of visualFaces(this.row,this.card,'large')){const image=root.createEl('img',{attr:{alt:f.name,src:f.url}});attachArtworkCopy(image,f.url);const copy=root.createEl('button',{text:'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+f.name}});copy.onclick=()=>copyDisplayedArtwork(image,f.url);}}
     onClose(){this.contentEl.empty();}
 }
 class CardNoteModal extends S.Modal {

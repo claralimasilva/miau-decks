@@ -18,9 +18,34 @@ function unitEnvironment(fetch, extras = {}) {
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork};\n})();', context);
   return context.api;
 }
+
+test('explicit clipboard copy writes selected art as PNG, not URL, and rejects failure', async () => {
+  const api = unitEnvironment(async () => { throw Error('unexpected network'); });
+  const selected = 'https://cards.scryfall.io/large/front/a/b/selected.jpg';
+  const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVQYV2NgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64')], { type: 'image/png' });
+  let calls = 0, loads = 0;
+  class Item { constructor(entries) { this.entries = entries; } }
+  const options = {
+    ClipboardItemType: Item,
+    clipboard: { write: async ([item]) => {
+      calls++;
+      assert.deepEqual(Object.keys(item.entries), ['image/png']);
+      assert.equal(await item.entries['image/png'], png);
+    } },
+    loadPng: async url => { loads++; assert.equal(url, selected); return png; },
+  };
+  await api.copyArtwork(selected, null, options);
+  assert.equal(calls, 1);
+  assert.equal(loads, 1);
+  await assert.rejects(api.copyArtwork('https://cards.scryfall.io.evil.test/a.jpg', null, options));
+  await assert.rejects(api.copyArtwork(selected, null, { ...options, ClipboardItemType: undefined }));
+  assert.equal(calls, 1);
+  assert.equal(loads, 1);
+  await assert.rejects(api.copyArtwork(selected, null, { ...options, clipboard: { write: async () => { throw Error('denied'); } } }));
+});
 
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
@@ -619,9 +644,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await loose.getByRole('heading', { name: 'Avulsa de teste A' }).waitFor();
     assert.equal(await loose.locator('.miau-decks-price').count(), 2);
     assert.equal(await loose.locator('.miau-decks-actions').count(), 0);
+    await loose.locator('.miau-decks-art').click({ button: 'right' });
+    const copyMenu = loose.locator('.browser-menu');
+    await copyMenu.getByRole('button', { name: 'Copiar imagem da carta' }).waitFor();
+    await page.keyboard.press('Escape');
+    await copyMenu.waitFor({ state: 'hidden' });
     await loose.getByRole('button', { name: 'Ampliar Avulsa de teste A' }).click();
     const zoom = page.locator('dialog').filter({ has: page.locator('.miau-decks-zoom-modal') });
     await zoom.locator('img').waitFor();
+    await zoom.getByRole('button', { name: 'Copiar imagem de Avulsa de teste A' }).waitFor();
     await zoom.getByRole('button', { name: 'Fechar', exact: true }).click();
     await loose.getByRole('button', { name: 'Fechar busca' }).click();
     await loose.waitFor({ state: 'hidden' });

@@ -182,7 +182,8 @@ class Menu {
   }
   showAtMouseEvent(event) {
     document.querySelector('.browser-menu')?.hidePopover();
-    const menu = document.body.createDiv({ cls: 'browser-menu', attr: { popover: 'auto' } });
+    const container = event.target?.closest?.('dialog[open]') || document.body;
+    const menu = container.createDiv({ cls: 'browser-menu', attr: { popover: 'auto' } });
     const button = menu.createEl('button', { text: this.title });
     menu.addEventListener('toggle', change => {
       if (change.newState === 'closed') menu.remove();
