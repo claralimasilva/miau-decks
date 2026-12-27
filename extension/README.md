@@ -1,8 +1,14 @@
-# Miau Decks 0.3.21 para Chrome e Brave
+# Miau Decks 0.3.22 para Chrome e Brave
 
 **Desenvolvido por Clara Cavalcante**
 
 Extensão estável Manifest V3 do Miau Decks. A versão de distribuição se identifica como **Miau Decks**. O botão da extensão abre o gerenciador em uma aba própria. Ao clicar de novo, a aba aberta volta ao primeiro plano. Se a aba for duplicada manualmente, apenas a primeira pode editar os decks.
+
+## Novidades da versão 0.3.22
+
+A pilha mostra uma coluna por tipo de carta, com densidade ajustável. Use **Selecionar cartas** para remover várias fichas do deck principal em uma confirmação (uma cópia de cada ou todas; comandante e Sideboard ficam protegidos). A seção **Análise do deck → Melhorias → Recomendadas para este deck** considera as funções conhecidas do comandante e a composição local do deck, apresentando os critérios de sugestão. Em Ajustes ficam os menus **Exportar backup** e **Importar backup** (TXT/JSON); o botão **Importar deck** mantém o anexo TXT no topo.
+
+Na busca avulsa, **Outras artes** abre uma comparação temporária de impressões, sem gravar preferência ou mudar preços. O contador de cartas parecidas acompanha os resultados exibidos. A página de produto MYP pode usar também o caminho /outros se a cotação identificar a carta e o endereço passar pela validação; sem prova, mantém o catálogo e a cópia do nome. Abrir links externos não acrescenta chamadas de preço. A Conta Miau continua desativada.
 
 ## Instalação local
 
@@ -21,7 +27,7 @@ O botão no topo abre uma busca por nome independente dos decks. Escolha a ficha
 
 O gerenciador usa a interface, o CSS, as variáveis de tipografia e a lógica do plugin. Isso inclui importação de lista ou deck público do Moxfield, comandantes, coleção, categorias, funções, comentários, artes, comparações, melhorias, estatísticas e cotações. A extensão fornece as cores clara e escura e as fontes de sistema utilizadas na ausência do tema do Obsidian.
 
-Decks, ajustes e cotações ficam no perfil local do navegador e sobrevivem a fechar e reabrir a aba ou o navegador. Em **Exportar → JSON · backup completo**, o JSON usa a estrutura do `data.json` do Obsidian. Para trazer os decks do cofre, selecione uma cópia do arquivo `.obsidian/plugins/miau-decks/data.json` em **Importar → JSON · importar backup**. O formato legado com um único deck também é aceito. A importação pede confirmação para substituir os dados locais. No sentido inverso, faça uma cópia do arquivo do cofre antes de instalar o backup com o Obsidian fechado. A arte preferida por carta também é preservada no JSON. Em **Outras artes**, escolha uma miniatura e compare a arte candidata com a arte em uso. Confirme com **Usar esta arte**, restaure com **Voltar à arte original** ou cancele sem alteração. Ela é visual e não muda a impressão usada nas consultas de preço.
+Decks, ajustes e cotações ficam no perfil local do navegador e sobrevivem a fechar e reabrir a aba ou o navegador. Em **Ajustes → Exportar backup → JSON · backup completo**, o JSON usa a estrutura do `data.json` do Obsidian. Para trazer os decks do cofre, selecione uma cópia do arquivo `.obsidian/plugins/miau-decks/data.json` em **Ajustes → Importar backup → JSON · importar backup**. O formato legado com um único deck também é aceito. A importação pede confirmação para substituir os dados locais. No sentido inverso, faça uma cópia do arquivo do cofre antes de instalar o backup com o Obsidian fechado. A arte preferida por carta também é preservada no JSON. Em **Outras artes**, escolha uma miniatura e compare a arte candidata com a arte em uso. Confirme com **Usar esta arte**, restaure com **Voltar à arte original** ou cancele sem alteração. Ela é visual e não muda a impressão usada nas consultas de preço.
 
 O JSON local tem limite de 8 MiB, dentro da cota padrão de 10 MiB do Chromium, sem pedir armazenamento ilimitado. Uma gravação não confirmada bloqueia novas edições; recarregue os dados gravados ou exporte o rascunho não confirmado antes de continuar.
 
@@ -53,10 +59,10 @@ Nos quadros de preços, os títulos dos provedores são links externos. MYP Card
 
 As miniaturas de cartas candidatas a sair abrem um popup de ampliação; fechar retorna à mesma seleção, sem confirmar uma troca. O link Ver na LigaMagic está disponível nas fichas e popups.
 
-A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, com até oito cartas sobrepostas por coluna e três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
+A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, em uma coluna por tipo, com três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
 
 Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão direito. A confirmação informa o deck, a seção e a quantidade, e permite remover uma cópia ou todas. Comandantes exigem desmarcação explícita primeiro. A remoção reduz apenas o registro escolhido, ajusta o número na coleção ao limite restante e não altera outras cartas, preços ou anotações. **Desfazer última alteração** restaura a lista anterior enquanto ela ainda corresponder à revisão esperada nesta sessão.
 
 Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao deck** prepara uma inclusão confirmada; com 100 cartas, oferece a escolha do que sai. **Trocar por outra carta** permite a mesma revisão mesmo abaixo de 100. Só cartas com identidade e legalidade confirmadas nos metadados retornados podem entrar; uma carta já existente no deck ou Sideboard não é duplicada, e comandantes não podem sair numa troca. Nenhuma transferência ou consulta de preço acontece apenas ao procurar ou ampliar uma carta.
 
-Na extensão, **Exportar** e **Importar** no cabeçalho abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander e Sideboard); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
+Na extensão, **Exportar backup** e **Importar backup** em Ajustes abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander e Sideboard); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.

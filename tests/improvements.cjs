@@ -25,25 +25,62 @@ assert.ok(!improvementContext(noLeader,cache,['Main|leader','Main|mate']).error)
 assert.ok(improvementContext(noLeader,cache,['Main|leader','Main|leader']).error);
 assert.equal(improvementDeckText(rows,ctx.leaders),'1 Saved');
 assert.equal(improvementDeckText(noLeader,ctx.leaders),'1 Saved');
+// Local recommendations react to actual commander roles and deck counts.
+const leaderA=card('Leader A',['R'],{oracle_text:'Create a token.'}),leaderB=card('Leader B',['R'],{oracle_text:'You gain 3 life.'});
+const mainA=card('Main A',['R'],{oracle_text:'Draw a card.'}),mainB=card('Main B',['R'],{oracle_text:'Create a token.'}),reserveToken=card('Reserve token',['R'],{oracle_text:'Create a token.'});
+const rowsA=[{name:leaderA.name,count:1,board:'Commander'},{name:mainA.name,count:4,board:'Main'},{name:reserveToken.name,count:9,board:'Sideboard'}],rowsB=[{name:leaderB.name,count:1,board:'Commander'},{name:mainB.name,count:3,board:'Main'}];
+const cacheA=new Map([[leaderA.name.toLowerCase(),leaderA],[mainA.name.toLowerCase(),mainA],[reserveToken.name.toLowerCase(),reserveToken]]),cacheB=new Map([[leaderB.name.toLowerCase(),leaderB],[mainB.name.toLowerCase(),mainB]]);
+const a=improvementContext(rowsA,cacheA),b=improvementContext(rowsB,cacheB);
+assert.equal(a.recommendations.items[0].key,'tokens');assert.equal(a.recommendations.counts.tokens,0,'commander and Sideboard excluded from coverage');assert.equal(a.recommendations.counts.draw,4);
+assert.equal(b.recommendations.items[0].key,'lifegain');assert.equal(b.recommendations.counts.tokens,3);
+assert.notEqual(improvementQuery(a,'recommended'),improvementQuery(b,'recommended'));
+assert.ok(a.recommendations.items.some(x=>x.kind==='gap'));assert.match(a.recommendations.items.find(x=>x.kind==='gap').reason,/não é uma meta obrigatória/);
+const manual=improvementContext([{...rowsA[0],functions:['protect']},{...rowsA[1],functions:[]},rowsA[2]],cacheA);
+assert.equal(manual.recommendations.items[0].key,'protect');assert.match(manual.recommendations.items[0].reason,/manualmente/);assert.equal(manual.recommendations.counts.draw,0);
+const changed=improvementContext([rowsA[0],{...rowsA[1],functions:['ramp']} ,rowsA[2]],cacheA);
+assert.notEqual(improvementQuery(a,'recommended'),improvementQuery(changed,'recommended'));assert.equal(changed.recommendations.counts.ramp,4);
+const unknownLeader=card('Leader A',['R'],{oracle_text:undefined}),unknownMain=card('Main A',['R'],{oracle_text:undefined});
+const incomplete=improvementContext(rowsA,new Map([[leaderA.name.toLowerCase(),unknownLeader],[mainA.name.toLowerCase(),unknownMain],[reserveToken.name.toLowerCase(),reserveToken]]));
+assert.equal(incomplete.recommendations.items.length,0);assert.equal(improvementQuery(incomplete,'recommended'),null);assert.ok(improvementQuery(incomplete,'all'));
+assert.equal(improvementQuery(improvementContext(rowsA.slice(1),cacheA),'recommended'),null);
+assert.match(improvementQuery(a,'all'),/^legal:commander game:paper -is:funny id<=R$/);
+assert.match(improvementQuery(a,'copy'),/o:"copy"/);
+assert.equal(improvementQuery(a,'stax'),null,'manual-only function is not advertised as automatically searchable');
+const tokenCandidate=card('Token candidate',['R'],{oracle_text:'Create a token.'}),selectionCandidate=card('Selection candidate',['R'],{oracle_text:'Scry 2.'}),rampCandidate=card('Ramp candidate',['R'],{oracle_text:'{T}: Add {R}.'});
+assert.equal(rankImprovements([rampCandidate,tokenCandidate],a,'recommended')[0].card.name,'Token candidate');
+assert.match(rankImprovements([tokenCandidate],a,'recommended')[0].reason,/Função identificada|Função marcada/);
+assert.equal(rankImprovements([selectionCandidate],a,'all').length,1);assert.equal(rankImprovements([selectionCandidate],a,'selection').length,1);
 const alternatives=Array.from({length:8},(_,i)=>card('Alternative '+i,['U']));
 const variants=[...alternatives,card('Reprint',['R'],{oracle_id:'Saved'}),card('Side'),card('Illegal',['R'],{legalities:{commander:'banned'}}),card('Outside',['G']),card('No identity',['X']),card('Digital',['R'],{games:['arena']}),card('Unknown legal',['R'],{legalities:{}}),card('Not draw',['R'],{oracle_text:'Flying.'}),card('Duplicate',['R'],{oracle_id:alternatives[0].oracle_id})];
 const ranked=rankImprovements(variants,ctx,'draw');assert.equal(ranked.length,8);assert.equal(rankImprovements([card('Z', ['U'],{edhrec_rank:1}),card('A',['U'],{edhrec_rank:200})],ctx,'draw')[0].card.name,'Z');assert.match(ranked[0].reason,/Compra de cartas/);
 assert.equal(rankImprovements([card('Colorless',[])],improvementContext([{name:'Leader',board:'Commander',count:1}],new Map([['leader',card('Leader',[])]])),'draw').length,1);
 
 (async()=>{
-    let calls=0,fail=false,active=true;
-    const data={rows,cache,results:new Map(),request:async({url})=>{calls++;assert.equal(new URL(url).hostname,'api.scryfall.com');assert.equal(new URL(url).searchParams.get('order'),'edhrec');assert.ok(!url.includes('Saved'));if(fail){const e=Error('rate');e.status=429;throw e;}return {data:variants};}};
+    let calls=0,fail=false,active=true;const queries=[];
+    const data={rows,cache,results:new Map(),request:async({url})=>{calls++;const parsed=new URL(url);queries.push(parsed.searchParams.get('q'));assert.equal(parsed.hostname,'api.scryfall.com');assert.equal(parsed.searchParams.get('order'),'edhrec');assert.ok(!url.includes('Saved'));if(fail){const e=Error('rate');e.status=429;throw e;}return {data:variants};}};
     const modal=new DeckAnalysisModal({},()=>deckStats(rows,cache),()=>null,()=>{throw Error('No deck mutation');},()=>active?data:null);
     modal.open();const doc=window.document;
     const btn=name=>Array.from(doc.querySelectorAll('button')).find(b=>b.textContent===name);
     btn('Melhorias').onclick();assert.equal(calls,0);
+    const categories=doc.querySelector('select[aria-label="Categoria de melhoria"]');
+    // Linkedom does not model the selected state of these option nodes.
+    // Assert the controller default, rendered entry, and actual query below.
+    assert.equal(modal.improvementCategory,'recommended');
+    const categoryLabels=Array.from(categories.querySelectorAll('option')).map(option=>option.textContent);
+    assert.equal(categoryLabels.filter(label=>label==='Recomendadas para este deck').length,1);
+    assert.equal(categoryLabels[0],'Recomendadas para este deck');
+    assert.match(categories.textContent,/Recomendadas para este deck/);assert.match(categories.textContent,/Todas as categorias/);
+    assert.match(doc.querySelector('.miau-decks-improvement-recommendations').textContent,/deck principal/);
     assert.equal(doc.querySelector('a[href="https://edhrec.com/recs"]').textContent,'Abrir EDHREC Recs');
     assert.equal(doc.querySelector('a[href="https://moxfield.com/"]').textContent,'Comparar no Moxfield');
     await btn('Buscar melhorias').onclick();assert.equal(calls,1);
+    assert.deepEqual(queries,[improvementQuery(ctx,'recommended')],'default searches the recommended roles, not legacy strategy or all categories');
+    assert.notEqual(queries[0],improvementQuery(ctx,'strategy'));assert.notEqual(queries[0],improvementQuery(ctx,'all'));
     assert.ok(!btn('Carregar mais sugestões'),'missing has_more is false');
     assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,6);assert.equal(doc.querySelectorAll('.miau-decks-analysis .miau-decks-improvements-card button.miau-decks-improvements-open').length,6);assert.equal(doc.querySelectorAll('.miau-decks-analysis .miau-decks-improvements-card button.miau-decks-improvements-name').length,6);assert.equal(doc.querySelectorAll('.miau-decks-improvements-card .miau-decks-suggestion-tags').length,6);assert.match(doc.querySelector('.miau-decks-improvements-card .miau-decks-suggestion-tags').textContent,/Compra de cartas/);
     btn('Próxima').onclick();assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,2);assert.equal(calls,1);
     await btn('Buscar melhorias').onclick();assert.equal(calls,1,'cache hit');
+    rows[2].functions=['ramp'];modal.render();assert.equal(calls,1,'changing deck roles never searches automatically');assert.equal(modal.improvementResults,null,'stale recommendation query discarded');delete rows[2].functions;
     modal.improvementCategory='ramp';modal.clearImprovements();modal.render();fail=true;
     await btn('Buscar melhorias').onclick();assert.equal(calls,2);assert.match(doc.querySelector('.miau-decks-improvements-layout').textContent,/Limite temporário/);
     assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,0);

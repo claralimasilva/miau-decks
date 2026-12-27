@@ -54,6 +54,22 @@ test('provider headers use proven MYP product and user-supplied Liga card route 
     assert.equal(api.providerLink('myp',{...card,tcgplayer_id:999},exact).kind,'catalog');
     assert.equal(api.providerLink('myp',{...card,name:'Outra carta'},exact).kind,'catalog');
     assert.equal(api.providerLink('myp',card,{...exact,urlProof:undefined}).kind,'catalog','legacy quote no proof');
+    // The public example proves the route's grammar, not its edition or ID
+    // in the response. Use a separate synthetic row for identity tests.
+    const publicExample='https://mypcards.com/outros/produto/320027/nekusar-o-arrasador-de-mentes';
+    assert.equal(api.mypProductUrl(publicExample),publicExample);
+    const alternateRoute='/outros/produto/123456/carta-teste';
+    const quoteOutros=api.quoteMyp({cards:[{...row,link:alternateRoute}]},card);
+    assert.equal(api.providerLink('myp',card,quoteOutros).href,'https://mypcards.com'+alternateRoute);
+    assert.equal(api.providerLink('myp',{...card,set:'SLD'},quoteOutros).kind,'catalog');
+    assert.equal(api.providerLink('myp',{...card,name:'Carta diferente'},quoteOutros).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,{...quoteOutros,urlProof:undefined}).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,name_en:'Carta diferente',link:alternateRoute}]},card)).kind,'catalog');
+    for(const link of ['https://other.example/outros/produto/123456/carta-teste','https://mypcards.com.evil.test/outros/produto/123456/carta-teste','https://mypcards.com:443/outros/produto/123456/carta-teste','https://user@mypcards.com/outros/produto/123456/carta-teste','https://mypcards.com/outros/produto/123456/carta-teste?x=1','https://mypcards.com/outros/produto/123456/carta-teste#x','//mypcards.com/outros/produto/123456/carta-teste','/outros/produto/123456/%2e%2e','/outros/produto/123456/a%2fb','/outros/produto/123456/../carta','/outros/produto/123456/carta/','/other/produto/123456/carta','/outros/edicao/123456/carta','/outros/produto/0/carta']){
+        assert.equal(api.mypProductUrl(link),'');
+        assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,link}]},card)).kind,'catalog');
+        assert.equal(api.providerLink('myp',card,{...quoteOutros,url:link}).kind,'catalog');
+    }
     const other={...row,edition_code:'SLD',tcg_productId:456,min_price:'2.00',link:'https://mypcards.com/magic/produto/191185/carta-teste'};
     const across=api.quoteMyp({cards:[other]},card);
     assert.equal(api.providerLink('myp',card,across).href,other.link);
@@ -543,6 +559,10 @@ const cards = [
   card('Líder de Teste', 'Legendary Creature — Cat', 1),
   card('Terreno de Teste', 'Basic Land', 2),
   card('Sugestão de Teste', 'Legendary Creature — Cat', 3),
+  card('Pilha A', 'Creature — Cat', 101),
+  card('Pilha B', 'Creature — Cat', 102),
+  { ...card('Pilha C sem arte', 'Creature — Cat', 103), image_uris: undefined },
+  card('Pilha D', 'Creature — Cat', 104),
 ];
 function card(name, type, index) {
   const image = 'https://cards.scryfall.io/normal/front/test-' + index + '.png';
@@ -560,6 +580,7 @@ const looseFixtures = [
   { ...card('Avulsa de teste B', 'Sorcery', 702), id: mockOracle(802) },
 ];
 
+const loosePrinting = { ...looseFixtures[0], id: mockOracle(901), set_name:'Edição avulsa',collector_number:'91' };
 const preferredPrinting = {
   ...cards[0], id: mockOracle(900), set_name: 'Edição de teste', collector_number: '42',
   image_uris: undefined,
@@ -629,6 +650,8 @@ async function intercept(context, observed, all = []) {
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/search') {
       if (url.searchParams.get('q') === 'name:"Avulsa de teste"' && url.searchParams.get('unique') === 'cards') {
         await route.fulfill({ json: { object: 'list', data: looseFixtures, has_more: false } });
+      } else if (url.searchParams.get('q') === 'oracleid:' + looseFixtures[0].oracle_id && url.searchParams.get('unique') === 'prints') {
+        await route.fulfill({ json: { data: [loosePrinting], has_more: false } });
       } else if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
         await route.fulfill({ json: { data: [preferredPrinting], has_more: false } });
       } else {
@@ -646,7 +669,7 @@ async function intercept(context, observed, all = []) {
       observed.push((await request.allHeaders())['x-api-token']);
       await route.fulfill({ json: { cards: [{
         id_marca: 1, name_en: cards[0].name, edition_code: 'ABC',
-        tcg_productId: 1001, min_price: '3.50', min_price_condition: 'NM', link: '/magic/produto/97325/carta-teste',
+        tcg_productId: 1001, min_price: '3.50', min_price_condition: 'NM', link: '/outros/produto/97325/carta-teste',
       }] } });
     } else {
       await route.abort();
@@ -751,7 +774,14 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})}).getByRole('button',{name:'Importar',exact:true}).click();
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
     await page.waitForFunction(() => document.querySelector('.miau-decks-art')?.naturalWidth > 0);
+    const ownButton=page.getByRole('button',{name:'Tenho a carta',exact:true});
+    assert.equal(await ownButton.getAttribute('aria-pressed'),'false');const unownedColor=await ownButton.evaluate(el=>getComputedStyle(el).backgroundColor);
     await click('Tenho a carta');
+    const ownedButton=page.getByRole('button',{name:'✓ Tenho a carta',exact:true});
+    assert.equal(await ownedButton.getAttribute('aria-pressed'),'true');assert.notEqual(await ownedButton.evaluate(el=>getComputedStyle(el).backgroundColor),unownedColor);
+    const commentButton=page.getByRole('button',{name:'Comentar carta',exact:true});
+    assert.equal(await commentButton.textContent(),'');assert.equal(await commentButton.getAttribute('title'),'Comentar carta');assert.ok(await commentButton.locator('svg[aria-hidden=true]').isVisible());
+    const commentBox=await commentButton.boundingBox();assert.ok(Math.abs(commentBox.width-commentBox.height)<=1);
     await click('Comentar carta');
     await page.locator('textarea').fill('Nota que sobrevive ao navegador');
     await click('Salvar');
@@ -801,26 +831,33 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       .getByRole('button', { name: 'Consultar', exact: true }).click();
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token']);
-    assert.equal(await mypTitle.getAttribute('href'),'https://mypcards.com/magic/produto/97325/carta-teste');
+    assert.equal(await mypTitle.getAttribute('href'),'https://mypcards.com/outros/produto/97325/carta-teste');
     await page.getByRole('button', { name: 'Comparar Sugestão de Teste' }).waitFor();
     const decorativeIcon = page.getByRole('button', { name: 'Análise do deck', exact: true })
-      .locator('.miau-decks-analysis-icon span[aria-hidden="true"]');
-    assert.equal(await decorativeIcon.textContent(), '▥');
+      .locator('.miau-decks-analysis-icon svg[aria-hidden="true"]');
+    assert.ok(await decorativeIcon.isVisible());assert.ok((await decorativeIcon.boundingBox()).width>0);assert.ok(await decorativeIcon.locator('path').count()>0);
     const beforePresentation=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     const groupNames=await page.locator('.miau-decks-section-title').allTextContents();
     const countGrid=await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count();
     await click('Pilha');
     assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('.miau-decks-stack-card').count(),countGrid);
-    assert.deepEqual(await page.locator('.miau-decks-section-title').allTextContents(),groupNames);
+    assert.deepEqual((await page.locator('.miau-decks-section-title').allTextContents()).sort(),groupNames.sort());
     await page.getByLabel('Densidade da pilha').selectOption('wide');
     assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
-    const pileCard=page.getByRole('button',{name:'Ampliar Líder de Teste',exact:true}).filter({has:page.locator('.miau-decks-stack-title')});
+    const pileCard=page.locator('.miau-decks-stack-card[aria-label="Líder de Teste"]');
     await pileCard.click({position:{x:10,y:10}});
-    const pileZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
-    await pileZoom.getByRole('heading',{name:'Líder de Teste'}).waitFor();
-    await pileZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
-    await pileZoom.waitFor({state:'hidden'});
+    const currentPileDetail=page.locator('.miau-decks-detail');
+    await currentPileDetail.getByRole('heading',{name:'Líder de Teste',exact:true}).waitFor();
+    // This fixture has a confirmed preferred printing with real synthetic
+    // image URLs. Wait for the newly rendered image instead of checking
+    // isVisible synchronously during the detail rebuild.
+    const leaderZoom=currentPileDetail.getByRole('button',{name:'Ampliar Líder de Teste',exact:true});
+    await leaderZoom.waitFor({state:'visible'});
+    const leaderZoomImage=leaderZoom.locator('img');await leaderZoomImage.evaluate(img=>img.decode());
+    assert.equal(await leaderZoomImage.getAttribute('src'),preferredPrinting.card_faces[0].image_uris.normal);
+    assert.ok(await currentPileDetail.getByRole('button',{name:'Comentar carta',exact:true}).isVisible());
+    assert.ok(await pileCard.evaluate(el=>el.classList.contains('is-selected')));
     assert.equal(await pileCard.evaluate(el=>document.activeElement===el),true);
     assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforePresentation);
     assert.deepEqual(requests,['fixture-session-token']);
@@ -902,9 +939,11 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.deepEqual(requests, ['fixture-session-token'], 'cached price must not make another request');
     await click('Ajustes');
     assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), '');
-    await click('Fechar');
+    const backupSettings=page.getByRole('dialog',{name:'Ajustes do Miau Decks'});
+    assert.equal(await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Exportar backup',exact:true}).count(),0);
+    assert.equal(await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar backup',exact:true}).count(),0);
     const download = page.waitForEvent('download');
-    await click('Exportar');
+    await backupSettings.getByRole('button',{name:'Exportar backup',exact:true}).click();
     await page.locator('.browser-menu').getByRole('button',{name:'JSON · backup completo',exact:true}).click();
     const backupPath = await (await download).path();
     const backup = readFileSync(backupPath, 'utf8');
@@ -918,18 +957,21 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(preferredRow.preferredArt.images.length, 2);
     assert.equal(preferredRow.owned, 1);
     assert.equal(preferredRow.note, 'Nota que sobrevive ao navegador');
+    await backupSettings.getByRole('button',{name:'Fechar',exact:true}).click();
+    await backupSettings.waitFor({state:'hidden'});
     await click('Renomear');
     await page.getByRole('dialog').locator('input').fill('Título intermediário');
     await click('Salvar');
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
 
-    await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar',exact:true}).click();
-    await page.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
+    await click('Ajustes');
+    await backupSettings.getByRole('button',{name:'Importar backup',exact:true}).click();
+    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
     await page.keyboard.press('Escape');
-    const input = page.locator('input[aria-label="Arquivo backup JSON"]');
+    const input = backupSettings.locator('input[aria-label="Arquivo backup JSON"]');
     await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
     await page.getByText('Não foi possível importar o backup. Os dados locais foram preservados.').waitFor();
-    await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
+    await page.locator('.miau-decks-deck-selector option').filter({hasText:'Título intermediário'}).waitFor({ state: 'attached' });
     page.once('dialog', dialog => dialog.accept());
     await input.setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
     await page.getByRole('option', { name: exported.decks[0].name }).waitFor({ state: 'attached' });
@@ -1001,7 +1043,9 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await landTile.click({button:'right'});
     await removalMenu.getByRole('button',{name:'Remover do deck',exact:true}).click();
     await removeModal.getByLabel('Quantidade a remover').selectOption('1');
-    await removeModal.getByRole('button',{name:'Confirmar remoção',exact:true}).click();
+    const confirmOne=removeModal.getByRole('button',{name:'Confirmar remoção',exact:true});
+    assert.ok(await confirmOne.locator('svg[aria-hidden=true]').isVisible());assert.equal(await confirmOne.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(180, 35, 24)');
+    await confirmOne.click();
     await removeModal.waitFor({state:'hidden'});
     const afterRemove=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     assert.equal(afterRemove.decks.find(d=>d.id===afterRemove.activeDeckId).cards.find(r=>r.name==='Terreno de Teste').count,98);
@@ -1051,13 +1095,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.deepEqual(afterLooseAdd.priceQuotes,beforeLooseAdd.priceQuotes);
     assert.deepEqual(requests,['fixture-session-token']);
     await looseAdd.getByRole('button',{name:'Fechar busca',exact:true}).click();
+    await click('Ajustes');
     const txtDownload=page.waitForEvent('download');
-    await click('Exportar');
+    await backupSettings.getByRole('button',{name:'Exportar backup',exact:true}).click();
     await page.locator('.browser-menu').getByRole('button',{name:'TXT · lista do deck',exact:true}).click();
     const txtBackup=readFileSync(await (await txtDownload).path(),'utf8');
     assert.match(txtBackup,/Commander\n1 Líder de Teste/);assert.match(txtBackup,/1 Terreno de Teste/);assert.doesNotMatch(txtBackup,/Nota|fixture-session-token/);
-    await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar',exact:true}).click();
-    await page.locator('.browser-menu').getByRole('button',{name:'TXT · novo deck',exact:true}).click();
+    await backupSettings.getByRole('button',{name:'Importar backup',exact:true}).click();
+    await backupSettings.locator('.browser-menu').getByRole('button',{name:'TXT · novo deck',exact:true}).click();
+    await backupSettings.waitFor({state:'hidden'});
     const txtModal=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck TXT',exact:true})});
     const txtInput=txtModal.getByLabel('Anexar arquivo TXT');
     await txtInput.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from([0xff])});
@@ -1082,6 +1128,139 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const afterAttachment=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     assert.equal(afterAttachment.decks.length,afterTxt.decks.length+1);
     assert.deepEqual(afterAttachment.decks.slice(0,afterTxt.decks.length),afterTxt.decks);
+    assert.deepEqual(requests,['fixture-session-token']);
+    // A real multi-card stack: measure geometry and hit-test exposed artwork.
+    await click('Importar deck');
+    const pileImport=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})});
+    await pileImport.getByLabel('Anexar arquivo TXT').setInputFiles({name:'Pilha visual.txt',mimeType:'text/plain',buffer:Buffer.from('2 Pilha A\n1 Pilha B\n1 Pilha C sem arte\n1 Pilha D\n\nCommander\n1 Líder de Teste\n\nSideboard\n1 Terreno de Teste')});
+    await pileImport.getByText(/Lista carregada/).waitFor();
+    await pileImport.getByRole('button',{name:'Importar',exact:true}).click();
+    await pileImport.waitFor({state:'hidden'});
+    await click('Pilha');
+    const stack=page.locator('.miau-decks-card-pile').filter({has:page.locator('.miau-decks-stack-card[aria-label="Pilha A"]')});
+    const stackCards=stack.locator('.miau-decks-stack-card');
+    assert.equal(await stackCards.count(),4);
+    const first=stackCards.nth(0),second=stackCards.nth(1),missing=stackCards.nth(2),last=stackCards.nth(3);
+    await first.scrollIntoViewIfNeeded();
+    await first.locator('img').evaluate(img=>{img.loading='eager';});
+    await first.locator('img').evaluate(img=>img.decode());
+    assert.equal(await first.locator('.miau-decks-stack-heading').evaluate(el=>getComputedStyle(el).display),'none');
+    assert.equal(await first.locator('img').evaluate(el=>getComputedStyle(el).objectFit),'contain');
+    assert.match(await first.getAttribute('aria-description'),/2× · Tenho 0\/2/);
+    const geometry=await stack.evaluate(el=>{const box=el.getBoundingClientRect();return {box:{top:box.top,bottom:box.bottom},cards:[...el.querySelectorAll('button.miau-decks-stack-card')].map(card=>{const r=card.getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:r.width,height:r.height};})};});
+    const [a,b,_,d]=geometry.cards;
+    for(const card of geometry.cards)assert.ok(Math.abs(card.height/card.width-88/63)<0.025);
+    assert.ok(b.top>a.top+20&&b.top<a.top+a.height*.5,'top strip with real image, not separate fake row');
+    const step=await first.evaluate(el=>parseFloat(getComputedStyle(el.closest('.miau-decks-list')).getPropertyValue('--miau-pile-step')));
+    assert.ok(Math.abs((b.top-a.top)-step)<2,'constant narrow exposed strip');
+    assert.equal(await stack.locator('.miau-decks-stack-card>.miau-decks-grid-qty').count(),1);
+    assert.ok(await first.locator('.miau-decks-grid-qty').isVisible());
+    const groupRects=await page.locator('.miau-decks-section').evaluateAll(sections=>sections.map(section=>{const r=section.getBoundingClientRect();return {x:r.x,top:r.top,kind:section.dataset.category,stacks:section.querySelectorAll('.miau-decks-card-pile').length};}));
+    assert.equal(new Set(groupRects.map(r=>r.kind)).size,groupRects.length);assert.ok(groupRects.every(r=>r.stacks===1));assert.ok(groupRects.every((r,i)=>i===0||r.x>groupRects[i-1].x&&Math.abs(r.top-groupRects[i-1].top)<2),'single horizontal category columns');
+    const scroll=await page.locator('.miau-decks-list').evaluate(el=>{const main=el.closest('.miau-decks-main'),old=main.style.getPropertyValue('--miau-split');main.style.setProperty('--miau-split','25%');const r={overflowX:getComputedStyle(el).overflowX,overflowY:getComputedStyle(el).overflowY,client:el.clientWidth,width:el.scrollWidth};el.scrollLeft=el.scrollWidth;r.moved=el.scrollLeft;el.scrollLeft=0;if(old)main.style.setProperty('--miau-split',old);else main.style.removeProperty('--miau-split');return r;});
+    assert.equal(scroll.overflowX,'auto');assert.equal(scroll.overflowY,'auto');assert.ok(scroll.width>scroll.client&&scroll.moved>0,'narrow split pane scrolls across categories');
+    assert.ok(Math.abs(geometry.box.bottom-d.bottom)<2,'last stack card is entirely in layout');
+    assert.equal(await last.getAttribute('aria-label'),'Pilha D');
+    assert.equal(await last.locator('.miau-decks-stack-heading').evaluate(el=>getComputedStyle(el).display),'none');
+    assert.equal(await missing.locator('.miau-decks-stack-heading').evaluate(el=>getComputedStyle(el).display),'flex');
+    assert.equal(await missing.locator('img').evaluate(el=>el.hidden),true);
+    // Hover rises visually but never takes the next card's hit area.
+    const relativeShape=el=>({top:el.offsetTop,left:el.offsetLeft,width:el.offsetWidth,height:el.offsetHeight});
+    const shape=await first.evaluate(relativeShape);await first.hover({position:{x:12,y:12}});
+    const hover=stack.locator('.miau-decks-stack-hover');await hover.waitFor({state:'visible'});
+    assert.equal(await hover.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+    assert.deepEqual(await first.evaluate(relativeShape),shape,'hover does not reflow the original tile');
+    const nextHit=await second.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.left+12,r.top+12)?.closest('.miau-decks-stack-card')===el;});assert.ok(nextHit,'next exposed strip remains interactive');
+    await page.locator('.miau-decks-toolbar').hover();await hover.waitFor({state:'detached'});
+    await first.click({position:{x:12,y:12}});
+    const pileDetail=page.locator('.miau-decks-detail');
+    await pileDetail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
+    assert.equal(await pileDetail.getByLabel('Quantidade que tenho').inputValue(),'0');
+    const zoomA=pileDetail.getByRole('button',{name:'Ampliar Pilha A',exact:true});await zoomA.waitFor({state:'visible'});
+    const zoomAImage=zoomA.locator('img');await zoomAImage.evaluate(img=>img.decode());assert.equal(await zoomAImage.getAttribute('src'),cards.find(c=>c.name==='Pilha A').image_uris.normal);
+    assert.equal(await first.evaluate(el=>document.activeElement===el),true);
+    await page.keyboard.press('Tab');
+    assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    await second.press('Enter');
+    await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
+    assert.ok(await second.evaluate(el=>el.classList.contains('is-selected')));
+    const zoomB=pileDetail.getByRole('button',{name:'Ampliar Pilha B',exact:true});await zoomB.waitFor({state:'visible'});
+    const zoomBImage=zoomB.locator('img');await zoomBImage.evaluate(img=>img.decode());assert.equal(await zoomBImage.getAttribute('src'),cards.find(c=>c.name==='Pilha B').image_uris.normal);
+    await second.press('Space');
+    await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
+    assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    const pilePreview=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    assert.equal(await pilePreview.count(),0);
+    await pileDetail.getByRole('button',{name:'Ampliar Pilha B',exact:true}).click();
+    await pilePreview.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
+    await pilePreview.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await click('Grade');assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),6);
+    assert.deepEqual(requests,['fixture-session-token']);
+    const beforeBulk=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await page.getByRole('button',{name:'Pilha A',exact:true}).click({modifiers:['Control']});
+    await page.getByRole('button',{name:'Selecionar Pilha B',exact:true}).click();
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha B',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Líder de Teste',exact:true}).isDisabled(),true);
+    assert.equal(await page.getByRole('button',{name:'Terreno de Teste',exact:true}).isDisabled(),true);
+    await click('Pilha');
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha B',exact:true}).getAttribute('aria-pressed'),'true');
+    const bulkDanger=page.getByRole('button',{name:'Remover selecionadas',exact:true});
+    assert.ok(await bulkDanger.locator('svg[aria-hidden=true]').isVisible());assert.equal(await bulkDanger.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(180, 35, 24)');
+    await click('Remover selecionadas');
+    const bulkDialog=page.locator('dialog').filter({has:page.locator('.miau-decks-bulk-remove-modal')});
+    await bulkDialog.getByText('Remover 3 cópia(s) de 2 carta(s).',{exact:true}).waitFor();
+    await bulkDialog.getByRole('button',{name:'Cancelar',exact:true}).click();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeBulk);
+    await click('Remover selecionadas');
+    await bulkDialog.getByLabel('Quantidade por carta').selectOption('one');
+    await bulkDialog.getByText('Remover 2 cópia(s) de 2 carta(s).',{exact:true}).waitFor();
+    const confirmBulk=bulkDialog.getByRole('button',{name:'Confirmar remoção em lote',exact:true});
+    assert.ok(await confirmBulk.locator('svg[aria-hidden=true]').isVisible());assert.equal(await confirmBulk.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(180, 35, 24)');
+    await confirmBulk.click();
+    await bulkDialog.waitFor({state:'hidden'});
+    const afterBulk=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const beforeBulkRows=beforeBulk.decks.find(d=>d.id===beforeBulk.activeDeckId).cards,afterBulkRows=afterBulk.decks.find(d=>d.id===afterBulk.activeDeckId).cards;
+    assert.equal(afterBulkRows.find(row=>row.name==='Pilha A').count,1);assert.ok(!afterBulkRows.some(row=>row.name==='Pilha B'));
+    assert.deepEqual(afterBulkRows.filter(row=>row.board!=='Main'),beforeBulkRows.filter(row=>row.board!=='Main'));
+    assert.deepEqual(afterBulk.priceQuotes,beforeBulk.priceQuotes);
+    assert.equal(await page.getByRole('button',{name:'Selecionar cartas',exact:true}).getAttribute('aria-pressed'),'false');
+    await click('Desfazer última alteração');
+    await page.waitForFunction(async()=>{const data=(await chrome.storage.local.get('miau-decks-data'))['miau-decks-data'];return data.decks.find(d=>d.id===data.activeDeckId).cards.some(row=>row.name==='Pilha B');});
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeBulk);
+    await click('Grade');
+    assert.deepEqual(requests,['fixture-session-token']);
+    const beforeLooseArt=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const printCount=printRequests(allRequests).length;
+    await click('Procurar cartas avulsas');
+    const looseArts=page.locator('dialog.miau-decks-loose-shell');
+    await looseArts.getByLabel('Nome da carta avulsa').fill('Avulsa de teste');
+    await looseArts.getByLabel('Nome da carta avulsa').press('Enter');
+    await looseArts.getByRole('button',{name:/Avulsa de teste A/}).click();
+    assert.equal(printRequests(allRequests).length,printCount);
+    await looseArts.getByRole('button',{name:'Outras artes',exact:true}).click();
+    const gallery=page.locator('dialog.miau-decks-art-shell');
+    await gallery.getByRole('button',{name:'Comparar Edição avulsa #91',exact:true}).waitFor();
+    assert.equal(printRequests(allRequests).length,printCount+1);
+    await gallery.getByRole('button',{name:'Comparar Edição avulsa #91',exact:true}).click();
+    const readOnlyCompare=page.locator('dialog.miau-decks-art-compare-shell');
+    assert.equal(await readOnlyCompare.getByRole('button',{name:'Usar esta arte',exact:true}).count(),0);
+    await readOnlyCompare.getByRole('button',{name:'Voltar às artes',exact:true}).click();
+    await gallery.getByRole('button',{name:'Fechar artes',exact:true}).click();
+    await looseArts.getByRole('button',{name:'Ampliar Avulsa de teste A',exact:true}).click();
+    const looseZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    const actionRow=looseZoom.getByRole('group',{name:'Ações da carta'});
+    await actionRow.getByRole('button',{name:'Copiar imagem de Avulsa de teste A'}).waitFor();
+    await actionRow.getByRole('link',{name:'Ver na LigaMagic · Avulsa de teste A'}).waitFor();
+    await actionRow.getByRole('button',{name:'Outras artes',exact:true}).click();
+    await gallery.getByRole('button',{name:'Comparar Edição avulsa #91',exact:true}).waitFor();
+    assert.equal(printRequests(allRequests).length,printCount+1,'zoom uses cached print page');
+    await gallery.getByRole('button',{name:'Fechar artes',exact:true}).click();
+    assert.equal(await actionRow.getByRole('button',{name:'Outras artes',exact:true}).evaluate(el=>document.activeElement===el),true);
+    await actionRow.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await looseArts.getByRole('button',{name:'Fechar busca',exact:true}).click();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeLooseArt);
     assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();

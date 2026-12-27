@@ -1,13 +1,23 @@
-# Miau Decks 0.3.21
+# Miau Decks 0.3.22
 
 **Desenvolvido por: Clara Cavalcante**
+
+## Versão 0.3.22
+
+- **Biblioteca:** Grade ou Pilha com uma coluna por tipo de carta, títulos visíveis e densidade ajustável. Comandante e Sideboard ficam separados.
+- **Remoção em lote:** ative Selecionar cartas, marque as fichas do deck principal e escolha remover uma cópia de cada ou todas as selecionadas. A confirmação mostra os nomes e as quantidades e protege comandante e Sideboard.
+- **Análise do deck:** a opção Recomendadas para este deck leva em conta as funções conhecidas do comandante e a composição local do deck. As sugestões explicam os critérios; não são metas obrigatórias nem uma garantia de sinergia.
+- **Cartas avulsas e detalhes:** Outras artes também pode abrir na busca avulsa e nas ampliações que oferecem essa ação. Sem uma ficha do deck, a comparação é temporária e não salva uma preferência ou altera preços. O contador de cartas parecidas acompanha o número de resultados exibidos.
+- **Preços:** o MYP Cards aceita também caminhos de produto válidos em /outros, quando a própria cotação identifica a carta. Sem prova do produto, mantém o catálogo e a opção de copiar o nome. O link LigaMagic abre a ficha por nome. Não há consulta adicional ao abrir um link.
+- **Backups na extensão:** Exportar backup e Importar backup voltam a Ajustes, com opções TXT e JSON. O botão Importar deck continua no topo e aceita anexos TXT.
+- Ajustes visuais de cores, ícones e legibilidade. Os decks continuam locais; esta versão não ativa Conta Miau nem sincronização entre plataformas.
 
 ## Versão 0.3.21
 
 - Busca de cartas avulsas, comparação de impressões em grade e ampliação em popup, com cópia da arte em PNG.
 - Visualização Grade/Pilha, categorias de funções automáticas ampliadas, remoção e troca de cartas com confirmação, inclusive inclusão pela busca avulsa.
 - Links de carta nos quadros MYP Cards e LigaMagic, preservando cotações; melhorias de foco/fechamento e destaque da busca de melhorias.
-- Exportação/importação TXT e JSON no cabeçalho da extensão, com anexo TXT e proteção dos decks existentes. TXT não inclui informações adicionais do backup.
+- Exportação/importação TXT e JSON no cabeçalho da extensão, com anexo TXT pelo botão Importar deck e proteção dos decks existentes. TXT não inclui informações adicionais do backup.
 - Mesmo plugin, extensão, identidade de listagem e permissões; sem ativar sincronização.
 
 ## Versão 0.3.20
@@ -16,7 +26,7 @@ A edição anterior do Miau Decks manteve o gerenciador compartilhado pelo plugi
 
 ## Procurar cartas avulsas
 
-Use o botão **Procurar cartas avulsas**, no topo, para buscar por nome no Scryfall sem depender de um deck ativo. Confirme a busca pelo botão ou Enter, escolha um dos resultados e abra a ficha, arte ampliada e preços das fontes existentes. A pesquisa e a abertura da ficha não adicionam cartas nem criam decks; a inclusão ou troca exige ação e confirmação separadas. Abrir a ficha não consulta preços. A pesquisa usa até 24 resultados da primeira página (refine o nome se necessário), cache local de sessão e o mesmo limite de requisições Scryfall. Fechar a janela descarta a seleção; uma resposta já solicitada pode terminar sem mudar o painel.
+Use o botão **Procurar cartas avulsas**, no topo, para buscar por nome no Scryfall sem depender de um deck ativo. Confirme a busca pelo botão ou Enter, escolha um dos resultados e abra a ficha, arte ampliada e preços das fontes existentes. Use Outras artes na ficha avulsa para comparar impressões sem gravar preferência no deck; a arte selecionada para visualização não muda a impressão nem o preço. A pesquisa e a abertura da ficha não adicionam cartas nem criam decks; a inclusão ou troca exige ação e confirmação separadas. Abrir a ficha não consulta preços. A pesquisa usa até 24 resultados da primeira página (refine o nome se necessário), cache local de sessão e o mesmo limite de requisições Scryfall. Fechar a janela descarta a seleção; uma resposta já solicitada pode terminar sem mudar o painel.
 
 ## Importação e serviços de rede (0.3.17)
 
@@ -148,10 +158,10 @@ Nos quadros de preços, os títulos dos provedores são links externos. MYP Card
 
 Na seleção de troca, toque na miniatura para abrir a carta em um popup de ampliação. Selecionar a carta que sai e confirmar a troca permanecem ações separadas. A ficha e os popups de cartas também têm o link Ver na LigaMagic pelo nome da carta, sem consultar preços.
 
-A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, com até oito cartas sobrepostas por coluna e três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
+A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, em uma coluna por tipo, com três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
 
 Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão direito. A confirmação informa o deck, a seção e a quantidade, e permite remover uma cópia ou todas. Comandantes exigem desmarcação explícita primeiro. A remoção reduz apenas o registro escolhido, ajusta o número na coleção ao limite restante e não altera outras cartas, preços ou anotações. **Desfazer última alteração** restaura a lista anterior enquanto ela ainda corresponder à revisão esperada nesta sessão.
 
 Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao deck** prepara uma inclusão confirmada; com 100 cartas, oferece a escolha do que sai. **Trocar por outra carta** permite a mesma revisão mesmo abaixo de 100. Só cartas com identidade e legalidade confirmadas nos metadados retornados podem entrar; uma carta já existente no deck ou Sideboard não é duplicada, e comandantes não podem sair numa troca. Nenhuma transferência ou consulta de preço acontece apenas ao procurar ou ampliar uma carta.
 
-Na extensão, **Exportar** e **Importar** no cabeçalho abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander e Sideboard); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
+Na extensão, **Exportar backup** e **Importar backup** em Ajustes abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander e Sideboard); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
