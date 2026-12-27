@@ -18,9 +18,30 @@ function unitEnvironment(fetch, extras = {}) {
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible};\n})();', context);
   return context.api;
 }
+
+test('TXT roundtrip, strict attached file and eligible modal double-faced commander', async () => {
+    const api=unitEnvironment(async()=>{throw Error('unexpected network');});
+    const records=[{name:'Carta 60',count:3,board:'Main',note:'not in TXT'},{name:'Comandante',count:1,board:'Commander'},{name:'Reserva',count:2,board:'Sideboard',owned:2}];
+    const txt=api.serializeDeckTxt(records);
+    assert.equal(txt,'3 Carta 60\n\nCommander\n1 Comandante\n\nSideboard\n2 Reserva\n');
+    assert.deepEqual(JSON.parse(JSON.stringify(api.parseDeckText(txt,true))),records.map(({name,count,board})=>({name,count,board})));
+    assert.equal(api.parseDeckText('1 Sol Ring (CMM) 396',true)[0].name,'Sol Ring');
+    const fixture=(name,data)=>({name,size:data.length,arrayBuffer:async()=>data});
+    assert.equal(await api.readDeckTxt(fixture('deck.txt',Buffer.from(txt,'utf8'))),txt);
+    await assert.rejects(api.readDeckTxt(fixture('deck.json',Buffer.from(txt,'utf8'))));
+    await assert.rejects(api.readDeckTxt(fixture('deck.txt',Buffer.from([0xff,0xfe]))));
+    await assert.rejects(api.readDeckTxt(fixture('deck.txt',Buffer.from('1 Carta\nnot a card'))));
+    await assert.rejects(api.readDeckTxt(fixture('deck.txt',Buffer.from('0 Carta'))));
+    await assert.rejects(api.readDeckTxt({name:'deck.txt',size:1024*1024+1,arrayBuffer:async()=>{throw Error('must not read oversized');}}));
+    assert.throws(()=>api.serializeDeckTxt([{name:'Test (SET)',count:1,board:'Main'}]));
+    const mdfc={object:'card',id:'ab000000-0000-0000-0000-000000000098',oracle_id:'cd000000-0000-0000-0000-000000000098',name:'Frente // Verso',type_line:'Legendary Creature — Cat // Land',color_identity:['R'],games:['paper'],legalities:{commander:'legal'},card_faces:[{name:'Frente',type_line:'Legendary Creature — Cat',mana_cost:'{R}'},{name:'Verso',type_line:'Land'}]};
+    const snap=api.looseCardSnapshot(mdfc);
+    assert.equal(snap.card_faces[0].type_line,'Legendary Creature — Cat');assert.equal(snap.card_faces[0].mana_cost,'{R}');assert.equal(api.commanderEligible(snap),true);
+
+});
 
 test('provider headers use proven MYP product and user-supplied Liga card route without network', () => {
     const api=unitEnvironment(async()=>{throw Error('unexpected price request');});
@@ -881,8 +902,10 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.deepEqual(requests, ['fixture-session-token'], 'cached price must not make another request');
     await click('Ajustes');
     assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), '');
+    await click('Fechar');
     const download = page.waitForEvent('download');
-    await click('Exportar backup');
+    await click('Exportar');
+    await page.locator('.browser-menu').getByRole('button',{name:'JSON · backup completo',exact:true}).click();
     const backupPath = await (await download).path();
     const backup = readFileSync(backupPath, 'utf8');
     assert.doesNotMatch(backup, /fixture-session-token|mypSecret|reefSecret/);
@@ -895,14 +918,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(preferredRow.preferredArt.images.length, 2);
     assert.equal(preferredRow.owned, 1);
     assert.equal(preferredRow.note, 'Nota que sobrevive ao navegador');
-    await click('Fechar');
     await click('Renomear');
     await page.getByRole('dialog').locator('input').fill('Título intermediário');
     await click('Salvar');
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
 
-    await click('Ajustes');
-    const input = page.locator('input[type=file]');
+    await click('Importar');
+    await page.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    const input = page.locator('input[aria-label="Arquivo backup JSON"]');
     await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
     await page.getByText('Não foi possível importar o backup. Os dados locais foram preservados.').waitFor();
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
@@ -1024,6 +1048,39 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(looseRows.find(r=>r.name==='Terreno de Teste').count,1);
     assert.ok(looseRows.some(r=>r.name==='Avulsa de teste A'));assert.ok(looseRows.some(r=>r.name==='Avulsa de teste B'));
     assert.deepEqual(afterLooseAdd.priceQuotes,beforeLooseAdd.priceQuotes);
+    assert.deepEqual(requests,['fixture-session-token']);
+    await looseAdd.getByRole('button',{name:'Fechar busca',exact:true}).click();
+    const txtDownload=page.waitForEvent('download');
+    await click('Exportar');
+    await page.locator('.browser-menu').getByRole('button',{name:'TXT · lista do deck',exact:true}).click();
+    const txtBackup=readFileSync(await (await txtDownload).path(),'utf8');
+    assert.match(txtBackup,/Commander\n1 Líder de Teste/);assert.match(txtBackup,/1 Terreno de Teste/);assert.doesNotMatch(txtBackup,/Nota|fixture-session-token/);
+    await click('Importar');
+    await page.locator('.browser-menu').getByRole('button',{name:'TXT · novo deck',exact:true}).click();
+    const txtModal=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck TXT',exact:true})});
+    const txtInput=txtModal.getByLabel('Anexar arquivo TXT');
+    await txtInput.setInputFiles({name:'invalid.txt',mimeType:'text/plain',buffer:Buffer.from([0xff])});
+    await txtModal.getByText('Não foi possível ler a lista TXT. Nenhum deck foi alterado.').waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),afterLooseAdd);
+    await txtInput.setInputFiles({name:'Cópia TXT.txt',mimeType:'text/plain',buffer:Buffer.from(txtBackup)});
+    await txtModal.getByText(/Lista carregada/).waitFor();
+    await txtModal.getByLabel('Nome do novo deck').fill('Cópia TXT');
+    await txtModal.getByRole('button',{name:'Importar',exact:true}).click();
+    await txtModal.waitFor({state:'hidden'});
+    const afterTxt=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterTxt.decks.length,afterLooseAdd.decks.length+1);
+    assert.deepEqual(afterTxt.decks.slice(0,afterLooseAdd.decks.length),afterLooseAdd.decks);
+    assert.equal(afterTxt.decks.find(d=>d.id===afterTxt.activeDeckId).name,'Cópia TXT');
+    assert.deepEqual(afterTxt.priceQuotes,afterLooseAdd.priceQuotes);
+    await click('Importar deck');
+    const normalImport=page.locator('dialog').filter({has:page.getByRole('heading',{name:'Importar deck',exact:true})});
+    await normalImport.getByLabel('Anexar arquivo TXT').setInputFiles({name:'Outro TXT.txt',mimeType:'text/plain',buffer:Buffer.from(txtBackup)});
+    await normalImport.getByText(/Lista carregada/).waitFor();
+    await normalImport.getByRole('button',{name:'Importar',exact:true}).click();
+    await normalImport.waitFor({state:'hidden'});
+    const afterAttachment=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterAttachment.decks.length,afterTxt.decks.length+1);
+    assert.deepEqual(afterAttachment.decks.slice(0,afterTxt.decks.length),afterTxt.decks);
     assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();

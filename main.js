@@ -535,23 +535,45 @@ function preserveImportedRows(parsed,oldRows){
 async function jsonRequest(args){ const r=await S.requestUrl({...args,throw:false});if(r.status && (r.status<200||r.status>=300)){const e=Error('HTTP '+r.status);e.status=r.status;throw e;}return r.json ?? JSON.parse(r.text); }
 function requestScry(args) {return jsonRequest({...args,headers:{...SCRY_HEADERS,...args.headers}});}
 function makeId() { return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; }
+const DECK_TXT_LIMIT=1024*1024;
+async function readDeckTxt(file){
+    if(!file||typeof file.name!=='string'||!/\.txt$/i.test(file.name)||!Number.isSafeInteger(file.size)||file.size<1||file.size>DECK_TXT_LIMIT)throw Error('Use um arquivo .txt de até 1 MiB.');
+    const data=await file.arrayBuffer();
+    if(!data.byteLength||data.byteLength>DECK_TXT_LIMIT||data.byteLength!==file.size)throw Error('Arquivo TXT inválido.');
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(data);
+    if(!text.trim()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))throw Error('O arquivo precisa conter texto UTF-8.');
+    if(!parseDeckText(text,true).length)throw Error('A lista TXT está vazia ou inválida.');
+    return text;
+}
 class ImportModal extends obsidian_1.Modal {
-    constructor(app, onImport) { super(app); this.onImport = onImport; }
-    onOpen() {
-        const root = this.contentEl;
-        root.empty();
-        root.createEl('h2', { text: 'Importar deck' });
-        root.createEl('p', { text: 'Cole a lista original de cartas ou um link HTTPS de deck público do Moxfield. Para LigaMagic e outros sites, cole a lista.' });
-        const ta = root.createEl('textarea', { cls: 'miau-decks-import', attr: { placeholder: '4 Steam Vents\n4 Lightning Bolt\n...\n\nSideboard\n2 Blood Moon' } });
+    constructor(app,onImport,requireDeckName=false){super(app);this.onImport=onImport;this.requireDeckName=requireDeckName;this.fileEpoch=0;this.closed=false;}
+    onOpen(){
+        const root=this.contentEl;root.empty();
+        root.createEl('h2',{text:this.requireDeckName?'Importar deck TXT':'Importar deck'});
+        root.createEl('p',{text:this.requireDeckName?'Crie um deck novo a partir de uma lista TXT. Notas, artes, coleção e outros decks não são incluídos.':'Cole a lista original ou um link HTTPS de deck público do Moxfield, ou anexe um TXT para criar outro deck.'});
+        const label=root.createEl('label',{cls:'miau-decks-import-name',text:'Nome do novo deck'});
+        const name=label.createEl('input',{type:'text',attr:{'aria-label':'Nome do novo deck',maxlength:'120'}});
+        label.hidden=!this.requireDeckName;
+        const ta=root.createEl('textarea',{cls:'miau-decks-import',attr:{placeholder:'4 Steam Vents\n4 Lightning Bolt\n...\n\nCommander\n1 Líder\n\nSideboard\n2 Blood Moon','aria-label':'Lista do deck'}});
+        const fileLabel=root.createEl('label',{cls:'miau-decks-import-file',text:'Anexar arquivo TXT (até 1 MiB)'});
+        const file=fileLabel.createEl('input',{type:'file',attr:{accept:'.txt,text/plain','aria-label':'Anexar arquivo TXT'}});
+        const status=root.createEl('p',{attr:{role:'status'}});
+        file.onchange=async()=>{
+            const selected=file.files?.[0],epoch=++this.fileEpoch;file.value='';if(!selected)return;
+            try{const text=await readDeckTxt(selected);if(this.closed||epoch!==this.fileEpoch)return;
+                ta.value=text;this.requireDeckName=true;label.hidden=false;
+                if(!name.value.trim())name.value=selected.name.replace(/\.txt$/i,'').slice(0,120);
+                status.setText('Lista carregada. Confira o nome e confirme para criar um novo deck.');
+            }catch(_){if(!this.closed&&epoch===this.fileEpoch)status.setText('Não foi possível ler a lista TXT. Nenhum deck foi alterado.');}
+        };
         ta.focus();
-        new obsidian_1.Setting(root).addButton(b => b.setButtonText('Importar').setCta().onClick(async () => {
-            const text = ta.value.trim();
-            if (!text)
-                return;
-            if(await this.onImport(text))this.close();
+        new obsidian_1.Setting(root).addButton(b=>b.setButtonText('Importar').setCta().onClick(async()=>{
+            if(this.saving)return;const text=ta.value.trim(),deckName=this.requireDeckName?name.value.trim():null;
+            if(!text||this.requireDeckName&&!deckName){status.setText('Preencha a lista e o nome do novo deck.');return;}
+            this.saving=true;try{if(await this.onImport(text,deckName))this.close();}finally{this.saving=false;}
         }));
     }
-    onClose() { this.contentEl.empty(); }
+    onClose(){this.closed=true;this.fileEpoch++;this.contentEl.empty();}
 }
 class TextPromptModal extends obsidian_1.Modal {
     constructor(app, titleText, initial, onDone) {
@@ -600,7 +622,7 @@ function looseCardSnapshot(card){
     if(card?.object!=='card'||!uuid(card.id)||typeof card.name!=='string'||!card.name.trim()||card.name.length>200)return null;
     const text=(v,limit=200)=>typeof v==='string'?v.slice(0,limit):'';
     const images=v=>v&&typeof v==='object'?Object.fromEntries(['small','normal','large'].map(k=>[k,artImage(v[k])])):undefined;
-    const faces=Array.isArray(card.card_faces)?card.card_faces.filter(f=>f&&typeof f==='object').slice(0,2).map(f=>({name:text(f.name),printed_name:text(f.printed_name),oracle_text:text(f.oracle_text,4000),image_uris:images(f.image_uris)})):undefined;
+    const faces=Array.isArray(card.card_faces)?card.card_faces.filter(f=>f&&typeof f==='object').slice(0,2).map(f=>({name:text(f.name),printed_name:text(f.printed_name),type_line:text(f.type_line,240),mana_cost:text(f.mana_cost),oracle_text:text(f.oracle_text,4000),image_uris:images(f.image_uris)})):undefined;
     return {object:'card',id:card.id,oracle_id:uuid(card.oracle_id)?card.oracle_id:undefined,
         name:card.name,printed_name:text(card.printed_name),mana_cost:text(card.mana_cost),
         type_line:text(card.type_line,240),oracle_text:typeof card.oracle_text==='string'?text(card.oracle_text,4000):undefined,
@@ -740,7 +762,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         undoBtn.hidden=!this.canUndoSuggestion(active);undoBtn.onclick=()=>{const deck=this.plugin.getActiveDeck();if(deck)this.undoSuggestion(deck);};
         const importBtn = toolbar.createEl('button', { text: 'Importar deck' });
         importBtn.onclick = () => {
-            const modal = new ImportModal(this.app, text => this.importText(text));
+            const modal = new ImportModal(this.app,(text,name)=>this.importText(text,{newDeckName:name,strictTxt:name!==null}));
             modal.open();
         };
         const popout=inPopout(this.leaf,this.app.workspace);
@@ -1335,8 +1357,19 @@ class MiauDecksView extends obsidian_1.ItemView {
         return 'Instant'; if (t.includes('sorcery'))
         return 'Sorcery'; if (t.includes('land'))
         return 'Land'; return 'Other'; }
-    async importText(text) {
+    async importText(text,{newDeckName=null,strictTxt=false}={}) {
         let parsed = [];
+        if(strictTxt){
+            try{if(typeof text!=='string'||new TextEncoder().encode(text).byteLength>DECK_TXT_LIMIT||looksLikeDeckUrl(text))throw Error('TXT inválido');parsed=parseDeckText(text,true);}catch(_){new S.Notice('Lista TXT inválida. Nenhum deck foi alterado.');return false;}
+            const name=typeof newDeckName==='string'?newDeckName.trim():'';
+            if(!name||name.length>120||/[\u0000-\u001f\u007f]/.test(name)||this.plugin.decks.some(d=>canon(d.name)===canon(name))||!parsed.length){new S.Notice('Informe um nome de deck novo e uma lista válida.');return false;}
+            if(this.savingSuggestion||this.savingCommanders||this.savingArt)return false;
+            const previous=this.plugin.decks,previousActive=this.plugin.activeDeckId,deck={id:makeId(),name,cards:parsed},next=[...previous,deck];
+            this.plugin.decks=next;
+            try{await this.plugin.persistDecks(deck.id);}catch(_){if(this.plugin.decks===next)this.plugin.decks=previous;if(this.plugin.activeDeckId===deck.id)this.plugin.activeDeckId=previousActive;new S.Notice('Não foi possível criar o deck. A lista anterior foi preservada.');return false;}
+            if(this.plugin.getActiveDeck()===deck){this.deck=deck.cards;this.resetSelection();this.activeCategory='Todos';this.render({preserveScroll:false});await this.enrichCurrent();}
+            new S.Notice('Novo deck importado.');return true;
+        }
         if (looksLikeDeckUrl(text)) {
             if(!moxfieldDeckId(text)){
                 new obsidian_1.Notice('Link não permitido. Cole a lista original de cartas; nenhum site foi consultado.');
@@ -1389,13 +1422,14 @@ class MiauDecksView extends obsidian_1.ItemView {
         }
     }
 }
-function parseDeckText(text) {
+function parseDeckText(text,strict=false) {
     const rows = [];
     let board = 'Main';
     for (const raw of text.replace(/\r/g, '').split('\n')) {
         const line = raw.trim();
         if (!line)
             continue;
+        if (/^(main|deck)[:]?$/i.test(line)) {board='Main';continue;}
         if (/^(sideboard|sb)[:]?$/i.test(line)) {
             board = 'Sideboard';
             continue;
@@ -1404,24 +1438,38 @@ function parseDeckText(text) {
             board = 'Commander';
             continue;
         }
-        const m = line.match(/^(\d+)\s*[x×]?\s+(.+?)(?:\s+\([A-Z0-9]+\))?(?:\s+\d+)?$/i);
+        const m = line.match(/^(\d+)\s*[x×]?\s+(.+?)(?:\s+\([A-Z0-9]+\)(?:\s+\d+[a-z]?)?)?$/i);
         if (m) {
-            const count = Math.max(1, Number(m[1]));
+            const number=Number(m[1]);if(strict&&(!Number.isSafeInteger(number)||number<1))throw Error('Quantidade inválida');const count=Math.max(1,number);
             const name = m[2].replace(/\s+\[.*?\]$/, '').trim();
-            if (name.length >= 2)
-                rows.push({ name, count, board });
-        }
+            if(name.length>=2&&(!strict||name.length<=200&&!/[\u0000-\u001f\u007f]/.test(name)))rows.push({ name, count, board });
+            else if(strict)throw Error('Nome inválido');
+        }else if(strict)throw Error('Linha TXT inválida');
     }
     const merged = new Map();
     for (const r of rows) {
         const k = `${r.board}|${r.name.toLowerCase()}`;
         const e = merged.get(k);
-        if (e)
-            e.count += r.count;
+        if (e){e.count += r.count;if(strict&&!Number.isSafeInteger(e.count))throw Error('Quantidade inválida');}
         else
             merged.set(k, { ...r });
     }
     return [...merged.values()];
+}
+function serializeDeckTxt(rows){
+    if(!Array.isArray(rows)||!rows.length)throw Error('Selecione um deck com cartas.');
+    const lines=[],expected=[];
+    for(const board of ['Main','Commander','Sideboard']){
+        const group=rows.filter(row=>(row?.board||'Main')===board);if(!group.length)continue;
+        if(board!=='Main')lines.push('',board);
+        for(const row of group){
+            if(typeof row.name!=='string'||row.name.trim()!==row.name||row.name.length<2||row.name.length>200||/[\u0000-\u001f\u007f]/.test(row.name)||!Number.isSafeInteger(row.count)||row.count<1)throw Error('Lista inválida.');
+            lines.push(row.count+' '+row.name);expected.push({name:row.name,count:row.count,board});
+        }
+    }
+    const text=lines.join('\n')+'\n';
+    if(expected.length!==rows.length||new TextEncoder().encode(text).byteLength>DECK_TXT_LIMIT||JSON.stringify(parseDeckText(text,true))!==JSON.stringify(expected))throw Error('TXT não preserva esta lista. Exporte JSON.');
+    return text;
 }
 function looksLikeDeckUrl(text){return /^(?:[a-z][a-z0-9+.-]*:\/\/|\/\/|www\.|moxfield\.com(?:\/|$)|(?:file|data|javascript|mailto):)/i.test(String(text??'').trim());}
 function moxfieldDeckId(text){
