@@ -43,7 +43,9 @@ const MiauAccount = (() => {
             callback.username || callback.password || !callback.hostname) throw failure('oauth_config');
 
         let queue = Promise.resolve();
-        let epoch = 0;
+        let lifecycle = 0;
+        let credentialEpoch = 0;
+        let signedOut = false;
         let access = null;
         let loginAbort = null;
         const serialize = work => {
@@ -52,7 +54,7 @@ const MiauAccount = (() => {
             return job;
         };
         function check(expected) {
-            if (epoch !== expected) throw failure('session_changed');
+            if (lifecycle !== expected) throw failure('session_changed');
         }
         async function api(path, options = {}) {
             let response;
@@ -100,25 +102,55 @@ const MiauAccount = (() => {
             access = { owner: user.sub, email: user.email, token, expires: now() + 1000 * tokens.expires_in };
             return access;
         }
+        function invalidate() {
+            lifecycle++;
+            credentialEpoch++;
+            signedOut = true;
+            loginAbort?.abort();
+            access = null;
+        }
+        async function clearSession() {
+            // Replace the refresh credential before attempting removal. If
+            // removal is denied, the durable value can only restore signed-out.
+            let marked = false;
+            try {
+                await storage.write({ signedOut: true });
+                marked = true;
+            } catch {
+                // Still attempt removal if the store refused replacement.
+            }
+            try { await storage.write(null); }
+            catch { throw failure(marked ? 'session_remove_failed' : 'session_clear_failed'); }
+        }
+        const restorable = saved => saved && saved.signedOut !== true && saved.clientId === clientId &&
+            typeof saved.owner === 'string' && saved.owner && typeof saved.refresh === 'string' && saved.refresh;
         function credential() {
-            const expected = epoch;
+            const expected = lifecycle;
             return serialize(async () => {
                 check(expected);
+                if (signedOut) return null;
                 if (!access || access.expires <= now() + 30000) {
+                    // Existing leases stop authorizing work as soon as a
+                    // refresh starts, including failed and slow rotations.
+                    credentialEpoch++;
+                    access = null;
                     const saved = await storage.read();
                     check(expected);
-                    if (!saved || saved.clientId !== clientId || typeof saved.owner !== 'string' ||
-                        !saved.owner || typeof saved.refresh !== 'string' || !saved.refresh) return null;
+                    if (!restorable(saved)) return null;
                     try {
                         await exchange({ grant_type: 'refresh_token', refresh_token: saved.refresh }, expected, saved);
                     } catch (error) {
                         check(expected);
-                        access = null;
-                        if (['oauth_identity', 'oauth_rejected'].includes(error.code)) await storage.write(null);
+                        if (['oauth_identity', 'oauth_rejected'].includes(error.code)) {
+                            invalidate();
+                            await clearSession();
+                        }
                         throw error;
                     }
                 }
-                return { ...access, isCurrent: () => epoch === expected };
+                check(expected);
+                const issued = credentialEpoch;
+                return { ...access, isCurrent: () => lifecycle === expected && credentialEpoch === issued };
             });
         }
         return {
@@ -128,10 +160,10 @@ const MiauAccount = (() => {
             },
             credential,
             signIn() {
-                const expected = epoch;
+                const expected = lifecycle;
                 return serialize(async () => {
                     check(expected);
-                    if (access || await storage.read()) throw failure('already_signed_in');
+                    if (access || (!signedOut && restorable(await storage.read()))) throw failure('already_signed_in');
                     check(expected);
                     const abort = new AbortController();
                     loginAbort = abort;
@@ -163,6 +195,8 @@ const MiauAccount = (() => {
                             params.has('error')) throw failure('oauth_callback');
                         const active = await exchange({ grant_type: 'authorization_code', redirect_uri: redirect,
                             code: codes[0], code_verifier: verifier }, expected);
+                        check(expected);
+                        signedOut = false;
                         return { owner: active.owner, email: active.email };
                     } finally {
                         clearTimeout(timer);
@@ -171,22 +205,30 @@ const MiauAccount = (() => {
                     }
                 });
             },
+            revoke() {
+                invalidate();
+                return serialize(clearSession);
+            },
             signOut() {
-                epoch++;
-                loginAbort?.abort();
                 const previous = access;
-                access = null;
+                invalidate();
                 return serialize(async () => {
-                    await storage.write(null);
-                    if (!previous || previous.expires <= now()) return { revoked: false };
-                    try {
-                        await api('logout?scope=local', {
-                            method: 'POST', headers: { Authorization: 'Bearer ' + previous.token },
-                        });
-                        return { revoked: true };
-                    } catch {
-                        return { revoked: false };
+                    // Try server revocation even if local cleanup reports a
+                    // failure. The result never makes this session current.
+                    const cleanupError = await clearSession().then(() => null, error => error);
+                    let revoked = false;
+                    if (previous && previous.expires > now()) {
+                        try {
+                            await api('logout?scope=local', {
+                                method: 'POST', headers: { Authorization: 'Bearer ' + previous.token },
+                            });
+                            revoked = true;
+                        } catch {
+                            // Local logout already took effect.
+                        }
                     }
+                    if (cleanupError) throw cleanupError;
+                    return { revoked };
                 });
             },
         };

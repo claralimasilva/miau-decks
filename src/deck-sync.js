@@ -163,23 +163,22 @@ const DeckSync = (() => {
         catch { return null; }
     }
 
-    // A journal is private to this owner and consent grant. Storage replaces
-    // one value atomically; the controller has a single writer for each journal.
+    // The backend shares one exclusive writer per scope across all its
+    // clients. Hold it from read through atomic replacement (or RPC receipt).
     function createJournal({ account, generation, consentEpoch, storage, rpc, isCurrent, newId = () => crypto.randomUUID() }) {
         need(typeof account === 'string' && account.length > 0 && generation !== null && catalogId(generation) && revision(consentEpoch));
         const scope = [account, generation, consentEpoch];
-        let queue = Promise.resolve();
+        need(typeof storage?.withWriter === 'function', 'journal_writer_required');
         const current = () => need(isCurrent(), 'session_changed');
-        function transact(work) {
-            const job = queue.then(async () => {
+        async function transact(work) {
+            current();
+            return storage.withWriter(scope, async () => {
                 current();
                 const data = (await storage.read(scope)) ?? { schema: 1, cursor: '0', entries: {}, available: {} };
                 need(data.schema === 1 && revision(data.cursor), 'resync_required');
                 current();
                 return work(copy(data));
             });
-            queue = job.catch(() => {});
-            return job;
         }
         async function save(data) {
             current();
@@ -347,7 +346,18 @@ const DeckSync = (() => {
                 need(account.isCurrent(), 'session_changed');
                 const active = await session.credential();
                 need(active?.owner === account.owner && active.isCurrent() && account.isCurrent(), 'session_changed');
-                return rpc(name, body, active.token);
+                try {
+                    const response = await rpc(name, body, active.token);
+                    need(active.isCurrent() && account.isCurrent(), 'session_changed');
+                    return response;
+                } catch (error) {
+                    if (active.isCurrent() && account.isCurrent() &&
+                        (error?.status === 401 || error?.status === 403 ||
+                            ['unauthorized', 'forbidden', 'session_revoked', 'consent_revoked'].includes(error?.code))) {
+                        await session.revoke();
+                    }
+                    throw error;
+                }
             },
         });
     }

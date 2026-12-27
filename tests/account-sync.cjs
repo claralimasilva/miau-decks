@@ -19,11 +19,41 @@ const consentEpoch = '1';
 const clone = structuredClone;
 const json = (body, status = 200) => Response.json(body, { status });
 
-function storage(map = new Map()) {
+function sharedWriter() {
+    const queues = new Map();
+    return (scope, work) => {
+        const key = JSON.stringify(scope);
+        const job = (queues.get(key) ?? Promise.resolve()).then(work);
+        const tail = job.catch(() => {});
+        queues.set(key, tail);
+        void tail.then(() => {
+            if (queues.get(key) === tail) queues.delete(key);
+        });
+        return job;
+    };
+}
+
+function storage(map = new Map(), withWriter = sharedWriter()) {
     const key = scope => JSON.stringify(scope);
     return {
+        withWriter,
         read: scope => clone(map.get(key(scope))),
         write: (scope, data) => map.set(key(scope), clone(data)),
+    };
+}
+
+function deferred() {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+}
+
+function accountOptions(service, overrides = {}) {
+    return {
+        issuer, clientId: 'decks-test', redirect, publishableKey: 'synthetic',
+        request: service.request,
+        launch: url => redirect + '?code=alice&state=' + new URL(url).searchParams.get('state'),
+        ...overrides,
     };
 }
 
@@ -179,6 +209,7 @@ test('restart offline, replay after lost response, frozen op and high precision 
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const file = scope => path.join(dir, createHash('sha256').update(JSON.stringify(scope)).digest('hex'));
     const disk = {
+        withWriter: sharedWriter(),
         read(scope) {
             const key = file(scope);
             return fs.existsSync(key) ? JSON.parse(fs.readFileSync(key)) : undefined;
@@ -342,4 +373,175 @@ test('official OAuth protocol with PKCE and platform stores, optional login and 
     await assert.rejects(invalid.signIn(), /oauth_callback/);
     const local = deck();
     assert.deepEqual(local, fixture.decks[0]);
+});
+
+test('failed session removal leaves a durable signed-out marker and cannot silently restore', async () => {
+    const service = server();
+    const values = new Map();
+    let refuseRemoval = true;
+    let refreshes = 0;
+    const browser = {
+        get: async key => ({ [key]: values.get(key) }),
+        set: async entries => Object.entries(entries).forEach(([key, value]) => values.set(key, clone(value))),
+        remove: async key => {
+            if (refuseRemoval) throw new Error('synthetic removal failure');
+            values.delete(key);
+        },
+    };
+    const options = accountOptions(service, {
+        request: (url, init) => {
+            if (init.body?.get('grant_type') === 'refresh_token') refreshes++;
+            return service.request(url, init);
+        },
+    });
+    const account = MiauAccount.create({ ...options, storage: MiauAccount.chromiumStorage(browser) });
+    await account.signIn();
+    const lease = await account.credential();
+    await assert.rejects(account.signOut(), { code: 'session_remove_failed' });
+    assert.equal(lease.isCurrent(), false);
+    assert.equal(await account.status(), null);
+    assert.deepEqual([...values.values()], [{ signedOut: true }]);
+    const reopened = MiauAccount.create({ ...options, storage: MiauAccount.chromiumStorage(browser) });
+    assert.equal(await reopened.status(), null);
+    assert.equal(refreshes, 0);
+    assert.equal((await reopened.signIn()).owner, 'alice');
+    refuseRemoval = false;
+    await reopened.signOut();
+    assert.equal(values.size, 0);
+});
+
+test('late commit replies after refresh, logout or revocation cannot consume the outbox', async t => {
+    for (const transition of ['refresh', 'logout', 'revocation']) {
+        await t.test(transition, async () => {
+            const service = server();
+            let now = 0;
+            const sessionStorage = MiauAccount.obsidianStorage(null);
+            const rotationStarted = deferred();
+            const releaseRotation = deferred();
+            const options = accountOptions(service, {
+                storage: sessionStorage,
+                now: () => now,
+                async request(url, init) {
+                    if (init.body?.get('grant_type') === 'refresh_token') {
+                        rotationStarted.resolve();
+                        await releaseRotation.promise;
+                    }
+                    return service.request(url, init);
+                },
+            });
+            const session = MiauAccount.create(options);
+            await session.signIn();
+            const oldLease = await session.credential();
+            const disk = storage();
+            const scope = ['alice', generation, consentEpoch];
+            const sent = deferred();
+            const releaseReply = deferred();
+            const sync = await DeckSync.connect({
+                session, generation, consentEpoch, storage: disk,
+                async rpc(name, body, token) {
+                    const reply = await service.rpc(token)(name, body);
+                    sent.resolve();
+                    await releaseReply.promise;
+                    return reply;
+                },
+            });
+            await sync.stage(deck());
+            const rejected = assert.rejects(sync.push(id), { code: 'session_changed' });
+            await sent.promise;
+            const pending = disk.read(scope).entries[id].pending;
+            let rotation;
+            if (transition === 'refresh') {
+                now = 3600000;
+                rotation = session.credential();
+                await rotationStarted.promise;
+            } else if (transition === 'logout') {
+                await session.signOut();
+            } else {
+                await session.revoke();
+            }
+            assert.equal(oldLease.isCurrent(), false);
+            releaseReply.resolve();
+            await rejected;
+            if (rotation) {
+                releaseRotation.resolve();
+                assert.equal((await rotation).owner, 'alice');
+            }
+            const preserved = disk.read(scope).entries[id];
+            assert.equal(preserved.revision, '0');
+            assert.deepEqual(preserved.pending, pending);
+            if (transition !== 'refresh') await session.signIn();
+            const resumed = await DeckSync.connect({
+                session, generation, consentEpoch, storage: disk,
+                rpc: (name, body, token) => service.rpc(token)(name, body),
+            });
+            assert.equal(await resumed.push(id), 'committed');
+            assert.equal(service.people.get('alice').log.length, 1);
+        });
+    }
+});
+
+test('RPC revocation invalidates the session and discards another late reply', async () => {
+    const service = server();
+    const session = MiauAccount.create(accountOptions(service, { storage: MiauAccount.obsidianStorage(null) }));
+    await session.signIn();
+    const sent = deferred();
+    const releaseReply = deferred();
+    const disk = storage();
+    const first = await DeckSync.connect({ session, generation, consentEpoch, storage: disk,
+        async rpc(name, body, token) {
+            const reply = await service.rpc(token)(name, body);
+            sent.resolve();
+            await releaseReply.promise;
+            return reply;
+        },
+    });
+    const otherScope = await DeckSync.connect({ session, generation, consentEpoch: '2', storage: disk,
+        async rpc() { throw Object.assign(new Error('consent_revoked'), { status: 403 }); },
+    });
+    const rejected = assert.rejects(first.pull(), { code: 'session_changed' });
+    await sent.promise;
+    await assert.rejects(otherScope.pull(), /consent_revoked/);
+    assert.equal(await session.status(), null);
+    releaseReply.resolve();
+    await rejected;
+    assert.equal(disk.read(['alice', generation, consentEpoch]), undefined);
+});
+
+test('two journal instances share staging and the frozen outbox without lost writes', async () => {
+    const service = server();
+    const records = new Map();
+    const writer = sharedWriter();
+    const left = storage(records, writer);
+    const right = storage(records, writer);
+    const sent = deferred();
+    const finish = deferred();
+    const a = journal(service, 'alice', { storage: left, async rpc(name, body) {
+        await service.rpc('alice')(name, body);
+        sent.resolve();
+        await finish.promise;
+        throw Object.assign(new Error('synthetic lost reply'), { code: 'offline' });
+    } });
+    const b = journal(service, 'alice', { storage: right });
+    const otherDeck = { id: randomUUID(), name: 'Outro deck', rows: [] };
+    await Promise.all([a.stage(deck()), b.stage(otherDeck)]);
+    assert.deepEqual(Object.keys((await a.snapshot()).entries).sort(), [id, otherDeck.id].sort());
+    const lost = assert.rejects(a.push(id), { code: 'offline' });
+    await sent.promise;
+    const scope = ['alice', generation, consentEpoch];
+    const pending = left.read(scope).entries[id].pending;
+    const edit = b.stage({ ...deck(), name: 'Editado pela outra instância' });
+    const push = b.push(otherDeck.id);
+    assert.deepEqual(left.read(scope).entries[id].pending, pending);
+    finish.resolve();
+    await lost;
+    await edit;
+    assert.equal(await push, 'committed');
+    const state = await a.snapshot();
+    assert.deepEqual(state.entries[id].pending, pending);
+    assert.equal(state.entries[id].local.name, 'Editado pela outra instância');
+    assert.equal(state.entries[otherDeck.id].revision, '1');
+    assert.equal(await b.push(id), 'committed');
+    assert.equal(await b.push(id), 'committed');
+    assert.equal(service.people.get('alice').log.length, 3);
+    assert.throws(() => journal(service, 'alice', { storage: { read() {}, write() {} } }), /journal_writer_required/);
 });
