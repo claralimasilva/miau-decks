@@ -261,6 +261,15 @@ function providerLink(provider,card,quote){
     }
     return null;
 }
+function renderLigaCardLink(root,card){
+    const destination=providerLink('liga',card);
+    if(!destination)return null;
+    return root.createEl('a',{cls:'miau-decks-liga-card-link',text:'Ver na LigaMagic',href:destination.href,attr:{target:'_blank',rel:'noopener noreferrer',title:'Abrir carta na LigaMagic · '+destination.name,'aria-label':'Ver na LigaMagic · '+destination.name}});
+}
+function openCardZoom(app,card,row,trigger){
+    if(!card?.name)return;
+    const modal=new CardZoomModal(app,card,row,trigger);modal.open();return modal;
+}
 function quoteMyp(data,c) {
     const matches = (Array.isArray(data?.cards) ? data.cards : []).filter(p => p.id_marca === 1 && [p.name_en,p.name_pt].some(n=>canon(n)===canon(c.name)));
     const exact = matches.filter(p => Number.isSafeInteger(c.tcgplayer_id) && p.tcg_productId === c.tcgplayer_id && canon(p.edition_code) === canon(c.set));
@@ -939,7 +948,7 @@ class MiauDecksView extends obsidian_1.ItemView {
     renderCardFace(root,c,row){
         const top=root.createDiv({cls:'miau-decks-detail-top'});
         const left=top.createDiv({cls:'miau-decks-detail-artbox'});
-        const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});const image=zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});attachArtworkCopy(image,faces[0].url);zoom.onclick=()=>new CardZoomModal(this.app,c,row).open();}
+        const faces=visualFaces(row,c);if(faces.length){const zoom=left.createEl('button',{cls:'miau-decks-zoom-card',attr:{type:'button',title:'Clique para ampliar','aria-label':'Ampliar '+c.name}});const image=zoom.createEl('img',{cls:'miau-decks-art',attr:{alt:faces[0].name,src:faces[0].url}});attachArtworkCopy(image,faces[0].url);zoom.onclick=()=>openCardZoom(this.app,c,row,zoom);}
         if(row&&confirmedPrintSearch(c)&&cardAliases(c).includes(canon(row.name))){const select=left.createEl('button',{cls:'miau-decks-art-trigger',text:'Outras artes',attr:{type:'button'}});select.onclick=()=>this.openArtPicker(root,left,select,c,row);if(row.preferredArt?.oracleId===c.oracle_id)left.createDiv({cls:'miau-decks-art-label',text:'Arte preferida · '+row.preferredArt.edition+' #'+row.preferredArt.collector+' (visual apenas)'});}
         const right=top.createDiv({cls:'miau-decks-detail-info'});
         right.createEl('h2',{cls:'miau-decks-name',text:c.name});
@@ -962,7 +971,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         if(row?.preferredArt?.oracleId===c.oracle_id)quoteArea.createDiv({cls:'miau-decks-art-label',text:'Preços e links da carta original, não da arte escolhida.'});
         const prices=quoteArea.createDiv({cls:'miau-decks-prices'});this.renderPrice(prices,c,'myp','MYP Cards');this.renderPrice(prices,c,'liga','LigaMagic');
         const links=quoteArea.createDiv({cls:'miau-decks-links'});
-        const sf=safeUrl(c.scryfall_uri,['scryfall.com']);if(sf)links.createEl('a',{text:'Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
+        const sf=safeUrl(c.scryfall_uri,['scryfall.com']);if(sf)links.createEl('a',{text:'Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});renderLigaCardLink(links,c);
 
     }
     async printPage(oracle,page){
@@ -1087,6 +1096,7 @@ class MiauDecksView extends obsidian_1.ItemView {
                     for(const face of entry.images){const image=imageBox.createEl('img',{attr:{src:face.url,alt:face.name}});attachArtworkCopy(image,face.url);}
                     if(!entry.images.length)imageBox.createEl('p',{text:'Sem imagem disponível.'});
                 }
+                renderLigaCardLink(panel,c);
                 state.status=panel.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
                 const actions=panel.createDiv({cls:'miau-decks-art-actions'});
                 state.use=actions.createEl('button',{cls:'mod-cta',text:'Usar esta arte',attr:{type:'button'}});state.use.onclick=()=>save(item.pref);
@@ -1122,7 +1132,7 @@ class MiauDecksView extends obsidian_1.ItemView {
             grid=picker.createDiv({cls:'miau-decks-art-grid',attr:{'aria-label':'Impressões disponíveis'}});
             status=picker.createDiv({cls:'miau-decks-art-status',attr:{role:'status'}});
             loadMore=picker.createEl('button',{text:'Mostrar mais artes',attr:{type:'button'}});
-            loadMore.onclick=()=>{if(!current()||busy||saving||comparison)return;visible+=48;if(visible>results.length&&more&&source<5)return load(source+1);render();};
+            loadMore.onclick=()=>{if(!current()||busy||saving||comparison)return;if(visible<results.length){visible=Math.min(visible+48,results.length);render();return;}if(more&&source<5){visible+=48;return load(source+1);}};
             const actions=picker.createDiv({cls:'miau-decks-art-actions'});
             reset=actions.createEl('button',{text:'Voltar à arte original',attr:{type:'button'}});reset.onclick=()=>save(null);
             cancel=actions.createEl('button',{text:'Cancelar',attr:{type:'button'}});cancel.onclick=()=>modal.close();
@@ -1468,7 +1478,7 @@ class DeckAnalysisModal extends S.Modal {
             const src=safeUrl(artUrl(card,'small')||artUrl(card,'normal'),['cards.scryfall.io','c1.scryfall.com']);
             const open=tile.createEl('button',{cls:'miau-decks-improvements-open',attr:{type:'button','aria-label':'Ver detalhes de '+card.name}});if(src)open.createEl('img',{attr:{src,alt:card.name,loading:'lazy'}});else open.createSpan({text:'Ver carta'});open.onclick=()=>{this.cancelAddition();this.improvementDetail=card;this.render();};
             const info=tile.createDiv();const title=info.createEl('button',{cls:'miau-decks-improvements-name',text:card.name});title.onclick=open.onclick;renderSuggestionRoles(info,card);info.createEl('small',{text:reason});if(evidence)info.createEl('small',{text:'Oracle: '+evidence});info.createEl('small',{text:improvementPriceLabel(card,budget.rate)});
-            const sf=safeUrl(card.scryfall_uri,['scryfall.com']);if(sf)info.createEl('a',{text:'Conferir no Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
+            const sf=safeUrl(card.scryfall_uri,['scryfall.com']);if(sf)info.createEl('a',{text:'Conferir no Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});renderLigaCardLink(info,card);
         }
         if(pages>1){const nav=results.createDiv({cls:'miau-decks-role-pagination'});const prev=nav.createEl('button',{text:'Anterior'});prev.disabled=!this.improvementPage;prev.onclick=()=>{this.improvementPage--;this.render();};nav.createSpan({text:'Página '+(this.improvementPage+1)+' / '+pages});const next=nav.createEl('button',{text:'Próxima'});next.disabled=this.improvementPage===pages-1;next.onclick=()=>{this.improvementPage++;this.render();};}
         if(this.improvementHasMore&&this.improvementSourcePage<5){const more=results.createEl('button',{text:this.improvementBusy?'Carregando…':'Carregar mais sugestões'});more.disabled=this.improvementBusy;more.onclick=()=>this.searchImprovements(data,ctx,query,true);}
@@ -1482,7 +1492,7 @@ class DeckAnalysisModal extends S.Modal {
         const close=dialog.createEl('button',{text:'Fechar detalhes'});close.disabled=!!this.additionBusy;const done=()=>{if(this.additionBusy)return;this.cancelAddition();this.improvementDetail=null;this.render();};close.onclick=done;dialog.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();done();}};
         dialog.createEl('h3',{text:card.name});
         const body=dialog.createDiv({cls:'miau-decks-improvements-detail-body'});
-        const image=safeUrl(artUrl(card,'large')||artUrl(card,'normal'),['cards.scryfall.io','c1.scryfall.com']);if(image)body.createEl('img',{attr:{src:image,alt:card.name}});
+        const image=visualFaces(null,card,'large')[0];if(image){const preview=body.createEl('button',{cls:'miau-decks-improvements-image-zoom',attr:{type:'button','aria-label':'Ampliar '+card.name}});preview.createEl('img',{attr:{src:image.url,alt:image.name}});preview.onclick=()=>openCardZoom(this.app,card,null,preview);}
         const info=body.createDiv();info.createEl('p',{text:card.type_line||''});renderSuggestionRoles(info,card);info.createEl('p',{cls:'miau-decks-oracle',text:oracleText(card)||'Texto Oracle indisponível.'});info.createEl('p',{text:improvementPriceLabel(card,rate)});
         const sf=safeUrl(card.scryfall_uri,['scryfall.com']);if(sf)info.createEl('a',{text:'Conferir no Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
         this.renderSuggestionAddition(dialog,card);
@@ -1521,7 +1531,7 @@ class DeckAnalysisModal extends S.Modal {
                 const choose=b.createEl('button',{cls:'miau-decks-suggestion-swap-choice',text:item.row.name+' · '+item.row.count+'× · '+(cached?.type_line||'Deck principal')+(item.shared.length?' · mesma função: '+item.shared.map(k=>ROLE_NAMES[k]).join(', '):''),attr:{'aria-pressed':String(state.removeKey===item.key)}});choose.dataset.swapKey=item.key;choose.onclick=()=>{state.removeKey=item.key;renderChoices();for(const button of list.querySelectorAll('.miau-decks-suggestion-swap-choice'))if(button.dataset.swapKey===item.key)button.focus?.();};
                 const view=b.createEl('button',{cls:'miau-decks-swap-preview',attr:{'aria-label':'Ampliar '+item.row.name}});
                 if(faces[0]?.url)view.createEl('img',{attr:{src:faces[0].url,alt:item.row.name,loading:'lazy'}});else view.setText('Sem imagem');
-                view.onclick=()=>{list.querySelector('.miau-decks-swap-zoom')?.remove();const preview=list.createDiv({cls:'miau-decks-swap-zoom',attr:{role:'dialog','aria-label':'Visualizar '+item.row.name}});const close=preview.createEl('button',{text:'Fechar visualização'});const done=()=>{preview.remove();view.focus?.();};close.onclick=done;preview.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation?.();done();}};preview.createEl('strong',{text:item.row.name});for(const f of visualFaces(item.row,cached,'large').filter(f=>artImage(f.url)))preview.createEl('img',{attr:{src:f.url,alt:f.name}});if(!faces.length)preview.createEl('p',{text:'Imagem indisponível.'});close.focus?.();};
+                view.onclick=()=>openCardZoom(this.app,cached||{name:item.row.name},item.row,view);
             }
             if(!filtered.length)list.createEl('p',{text:'Nenhuma carta corresponde à pesquisa.'});
             if(pages>1){const nav=list.createDiv({cls:'miau-decks-role-pagination'});const prev=nav.createEl('button',{text:'Anterior'});prev.disabled=!state.page;prev.onclick=()=>{state.page--;renderChoices();};nav.createSpan({text:'Página '+(state.page+1)+' / '+pages});const next=nav.createEl('button',{text:'Próxima'});next.disabled=state.page>=pages-1;next.onclick=()=>{state.page++;renderChoices();};}
@@ -1594,9 +1604,15 @@ class CardRolesModal extends S.Modal {
     onClose(){this.contentEl.empty();}
 }
 class CardZoomModal extends S.Modal {
-    constructor(app,card,row=null){super(app);this.card=card;this.row=row;}
-    onOpen(){const root=this.contentEl;root.empty();root.addClass('miau-decks-zoom-modal');root.createEl('h2',{text:this.card.name});for(const f of visualFaces(this.row,this.card,'large')){const image=root.createEl('img',{attr:{alt:f.name,src:f.url}});attachArtworkCopy(image,f.url);const copy=root.createEl('button',{text:'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+f.name}});copy.onclick=()=>copyDisplayedArtwork(image,f.url);}}
-    onClose(){this.contentEl.empty();}
+    constructor(app,card,row=null,trigger=null){super(app);this.card=card;this.row=row;this.trigger=trigger;}
+    onOpen(){
+        const root=this.contentEl;root.empty();root.addClass('miau-decks-zoom-modal');root.createEl('h2',{text:this.card.name});
+        const faces=visualFaces(this.row,this.card,'large');
+        for(const f of faces){const image=root.createEl('img',{attr:{alt:f.name,src:f.url}});attachArtworkCopy(image,f.url);const copy=root.createEl('button',{text:'Copiar imagem',attr:{type:'button','aria-label':'Copiar imagem de '+f.name}});copy.onclick=()=>copyDisplayedArtwork(image,f.url);}
+        if(!faces.length)root.createEl('p',{text:'Imagem indisponível.'});
+        const links=root.createDiv({cls:'miau-decks-zoom-links'});renderLigaCardLink(links,this.card);links.createEl('button',{text:'Fechar visualização',attr:{type:'button'}}).onclick=()=>this.close();
+    }
+    onClose(){this.contentEl.empty();if(this.trigger?.isConnected)this.trigger.focus?.();}
 }
 class CardNoteModal extends S.Modal {
     constructor(app,row,onSave){super(app);this.row=row;this.onSave=onSave;}

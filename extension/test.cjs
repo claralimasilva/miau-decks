@@ -716,6 +716,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await loose.getByRole('button', { name: 'Ampliar Avulsa de teste A' }).click();
     const zoom = page.locator('dialog').filter({ has: page.locator('.miau-decks-zoom-modal') });
     await zoom.locator('img').waitFor();
+    assert.equal(new URL(await zoom.getByRole('link',{name:'Ver na LigaMagic · Avulsa de teste A'}).getAttribute('href')).searchParams.get('card'),'Avulsa de teste A');
     await zoom.getByRole('button', { name: 'Copiar imagem de Avulsa de teste A' }).waitFor();
     await zoom.getByRole('button', { name: 'Fechar', exact: true }).click();
     await loose.getByRole('button', { name: 'Fechar busca' }).click();
@@ -745,6 +746,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const artCompare = page.locator('dialog.miau-decks-art-compare-shell');
     await artCompare.getByRole('heading', { name: 'Arte em uso' }).waitFor();
     await artCompare.getByRole('heading', { name: 'Arte candidata' }).waitFor();
+    assert.equal(new URL(await artCompare.getByRole('link',{name:'Ver na LigaMagic · Líder de Teste'}).getAttribute('href')).searchParams.get('card'),'Líder de Teste');
     const preSave = await page.evaluate(async () => (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     assert.equal(preSave.decks[0].cards.find(row => row.name === 'Líder de Teste').preferredArt, undefined);
     assert.equal(await artCompare.locator('.miau-decks-art-column').nth(0).locator('img').count(), 1);
@@ -895,6 +897,42 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(saved.decks[0].cards.find(row => row.name === 'Líder de Teste').preferredArt, undefined);
     assert.ok(saved.priceQuotes['myp|synthetic-1']);
     assert.deepEqual(requests, ['fixture-session-token']);
+    // Dedicated full-deck synthetic replacement flow. Preview never changes rows or prices.
+    await click('Importar deck');
+    await page.locator('textarea').fill('99 Terreno de Teste\n\nCommander\n1 Líder de Teste');
+    await click('Importar');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').waitFor();
+    const beforeSwap = await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await click('Análise do deck');
+    const fullAnalysis=page.locator('dialog.browser-modal-explicit-dismissal');
+    await fullAnalysis.getByRole('button',{name:'Melhorias',exact:true}).click();
+    await fullAnalysis.getByRole('button',{name:'Buscar melhorias',exact:true}).click();
+    await fullAnalysis.getByRole('button',{name:'Ver detalhes de Sugestão de Teste',exact:true}).click();
+    const details=fullAnalysis.locator('.miau-decks-improvements-detail-popup');
+    assert.equal(new URL(await details.getByRole('link',{name:'Ver na LigaMagic · Sugestão de Teste'}).getAttribute('href')).searchParams.get('card'),'Sugestão de Teste');
+    await details.getByRole('button',{name:'Ampliar Sugestão de Teste',exact:true}).click();
+    const cardZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
+    await cardZoom.getByRole('heading',{name:'Sugestão de Teste'}).waitFor();
+    await cardZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await cardZoom.waitFor({state:'hidden'});
+    await details.getByRole('button',{name:'Adicionar ao deck',exact:true}).click();
+    const outgoing=details.getByRole('button',{name:'Ampliar Terreno de Teste',exact:true});
+    await outgoing.click();
+    await cardZoom.getByRole('heading',{name:'Terreno de Teste'}).waitFor();
+    assert.equal(new URL(await cardZoom.getByRole('link',{name:'Ver na LigaMagic · Terreno de Teste'}).getAttribute('href')).searchParams.get('card'),'Terreno de Teste');
+    await cardZoom.getByRole('button',{name:'Fechar visualização',exact:true}).click();
+    await cardZoom.waitFor({state:'hidden'});
+    assert.equal(await outgoing.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await details.locator('.miau-decks-suggestion-swap-choice').getAttribute('aria-pressed'),'false');
+    await details.locator('.miau-decks-suggestion-swap-choice').click();
+    await outgoing.click();
+    await page.keyboard.press('Escape');
+    await cardZoom.waitFor({state:'hidden'});
+    assert.equal(await details.locator('.miau-decks-suggestion-swap-choice').getAttribute('aria-pressed'),'true');
+    assert.equal(await details.getByRole('button',{name:'Revisar troca',exact:true}).isEnabled(),true);
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeSwap);
+    assert.deepEqual(requests,['fixture-session-token']);
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });
