@@ -56,21 +56,26 @@ const ranked=rankImprovements(variants,ctx,'draw');assert.equal(ranked.length,8)
 assert.equal(rankImprovements([card('Colorless',[])],improvementContext([{name:'Leader',board:'Commander',count:1}],new Map([['leader',card('Leader',[])]])),'draw').length,1);
 
 (async()=>{
-    let calls=0,fail=false,active=true;
-    const data={rows,cache,results:new Map(),request:async({url})=>{calls++;assert.equal(new URL(url).hostname,'api.scryfall.com');assert.equal(new URL(url).searchParams.get('order'),'edhrec');assert.ok(!url.includes('Saved'));if(fail){const e=Error('rate');e.status=429;throw e;}return {data:variants};}};
+    let calls=0,fail=false,active=true;const queries=[];
+    const data={rows,cache,results:new Map(),request:async({url})=>{calls++;const parsed=new URL(url);queries.push(parsed.searchParams.get('q'));assert.equal(parsed.hostname,'api.scryfall.com');assert.equal(parsed.searchParams.get('order'),'edhrec');assert.ok(!url.includes('Saved'));if(fail){const e=Error('rate');e.status=429;throw e;}return {data:variants};}};
     const modal=new DeckAnalysisModal({},()=>deckStats(rows,cache),()=>null,()=>{throw Error('No deck mutation');},()=>active?data:null);
     modal.open();const doc=window.document;
     const btn=name=>Array.from(doc.querySelectorAll('button')).find(b=>b.textContent===name);
     btn('Melhorias').onclick();assert.equal(calls,0);
     const categories=doc.querySelector('select[aria-label="Categoria de melhoria"]');
-    const selectedCategories=Array.from(categories.querySelectorAll('option')).filter(option=>option.hasAttribute('selected')||option.selected===true);
-    assert.equal(selectedCategories.length,1);assert.equal(selectedCategories[0].textContent,'Recomendadas para este deck');
+    // Linkedom does not model the selected state of these option nodes.
+    // Assert the controller default, rendered entry, and actual query below.
     assert.equal(modal.improvementCategory,'recommended');
+    const categoryLabels=Array.from(categories.querySelectorAll('option')).map(option=>option.textContent);
+    assert.equal(categoryLabels.filter(label=>label==='Recomendadas para este deck').length,1);
+    assert.equal(categoryLabels[0],'Recomendadas para este deck');
     assert.match(categories.textContent,/Recomendadas para este deck/);assert.match(categories.textContent,/Todas as categorias/);
     assert.match(doc.querySelector('.miau-decks-improvement-recommendations').textContent,/deck principal/);
     assert.equal(doc.querySelector('a[href="https://edhrec.com/recs"]').textContent,'Abrir EDHREC Recs');
     assert.equal(doc.querySelector('a[href="https://moxfield.com/"]').textContent,'Comparar no Moxfield');
     await btn('Buscar melhorias').onclick();assert.equal(calls,1);
+    assert.deepEqual(queries,[improvementQuery(ctx,'recommended')],'default searches the recommended roles, not legacy strategy or all categories');
+    assert.notEqual(queries[0],improvementQuery(ctx,'strategy'));assert.notEqual(queries[0],improvementQuery(ctx,'all'));
     assert.ok(!btn('Carregar mais sugestões'),'missing has_more is false');
     assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,6);assert.equal(doc.querySelectorAll('.miau-decks-analysis .miau-decks-improvements-card button.miau-decks-improvements-open').length,6);assert.equal(doc.querySelectorAll('.miau-decks-analysis .miau-decks-improvements-card button.miau-decks-improvements-name').length,6);assert.equal(doc.querySelectorAll('.miau-decks-improvements-card .miau-decks-suggestion-tags').length,6);assert.match(doc.querySelector('.miau-decks-improvements-card .miau-decks-suggestion-tags').textContent,/Compra de cartas/);
     btn('Próxima').onclick();assert.equal(doc.querySelectorAll('.miau-decks-improvements-card').length,2);assert.equal(calls,1);
