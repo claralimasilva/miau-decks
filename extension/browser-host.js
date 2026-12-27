@@ -9,8 +9,8 @@ const MAX_DECKS = 200;
 const MAX_ROWS_PER_DECK = 2000;
 const MAX_TOTAL_ROWS = 20000;
 const MAX_DECK_CARDS = 100000;
-const DECK_FIELDS = new Set(['id', 'name', 'cards']);
-const ROW_FIELDS = new Set(['name', 'count', 'board', 'owned', 'note', 'functions', 'preferredArt']);
+const DECK_FIELDS = new Set(['id', 'name', 'cards', 'syncId']);
+const ROW_FIELDS = new Set(['name', 'count', 'board', 'owned', 'note', 'functions', 'preferredArt', 'syncId']);
 const hasOnlyFields = (record, fields) => isRecord(record) && Object.keys(record).every(key => fields.has(key));
 
 function validatePortableSnapshot(data) {
@@ -18,6 +18,12 @@ function validatePortableSnapshot(data) {
     throw Error('Biblioteca de decks inválida ou acima do limite local');
   }
   const ids = new Set();
+  const syncIds = new Set();
+  function checkSyncId(value) {
+    if (value === undefined) return;
+    if (!DeckSync.isId(value) || syncIds.has(value)) throw Error('Identidade de sincronização inválida');
+    syncIds.add(value);
+  }
   let totalRows = 0;
   for (const deck of data.decks) {
     if (!hasOnlyFields(deck, DECK_FIELDS) || !hasText(deck.id) || deck.id.length > 128 || ids.has(deck.id)
@@ -26,6 +32,7 @@ function validatePortableSnapshot(data) {
       throw Error('Deck inválido ou acima do limite local');
     }
     ids.add(deck.id);
+    checkSyncId(deck.syncId);
     totalRows += deck.cards.length;
     if (totalRows > MAX_TOTAL_ROWS) throw Error('Muitas cartas na biblioteca');
     const rows = new Set();
@@ -36,6 +43,7 @@ function validatePortableSnapshot(data) {
           || (row.functions && new Set(row.functions).size !== row.functions.length)) {
         throw Error('Carta inválida ou acima do limite local');
       }
+      checkSyncId(row.syncId);
       const key = rowKey(row);
       if (rows.has(key)) throw Error('Carta ambígua: nome e categoria duplicados');
       rows.add(key);

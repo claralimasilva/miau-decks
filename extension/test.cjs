@@ -626,6 +626,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.ok(await compact.locator('.miau-decks-price').evaluateAll(boxes => boxes.every(box => !['auto','scroll'].includes(getComputedStyle(box).overflowY))));
     assert.deepEqual(requests, [], 'preview must not query paid prices');
     await click('Ajustes');
+    await page.getByText('A Conta Miau está indisponível nesta versão.', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Entrar na Conta Miau' }).count(), 0);
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
     await click('Salvar ajustes');
     await page.locator('.miau-decks-price').filter({ hasText: 'MYP Cards' })

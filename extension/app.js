@@ -105,10 +105,10 @@ function readBackup(text) {
     }
     ids.add(deck.id);
   }
-  const normalized = decks.map(({ id, name, cards }) => ({
-    id, name,
-    cards: cards.map(({ name, count, board, owned, note, functions, preferredArt }) => ({
-      name, count, board, owned, note, functions, preferredArt,
+  const normalized = decks.map(({ id, name, cards, syncId }) => ({
+    id, name, syncId,
+    cards: cards.map(({ name, count, board, owned, note, functions, preferredArt, syncId }) => ({
+      name, count, board, owned, note, functions, preferredArt, syncId,
     })),
   }));
   const priceQuotes = Object.create(null);
@@ -205,6 +205,7 @@ class BrowserSettings extends Modal {
       await this.store.saveSettings();
       this.close();
     }));
+    MiauAccount.settings(root, () => MiauAccount.chromiumStorage(chrome.storage.session), 'chromium');
     root.createEl('h3', { text: 'Backup de decks' });
     root.createEl('p', { text: 'Exporte um JSON compatível com o data.json do plugin ou importe uma cópia desse arquivo.' });
     const file = root.createEl('input', { type: 'file', attr: { accept: '.json,application/json', hidden: '' } });

@@ -122,3 +122,5 @@ O código original do plugin usa a licença [GPL-3.0-only](LICENSE), escolhida p
 
 ### Artes da carta
 Na ficha de uma carta do deck, use **Outras artes** para consultar as impressões da mesma identidade Oracle no Scryfall. A preferência é visual, por carta e deck; não altera a impressão consultada para preços, a quantidade ou as funções. Use as setas laterais, o teclado ou deslize a prévia para navegar. **Usar arte** confirma somente a imagem visual, **Voltar à arte original** restaura a imagem da impressão original e **Cancelar** fecha sem modificar a preferência. As consultas de novas impressões são feitas somente ao abrir o seletor ou avançar além das artes já carregadas (até cinco páginas). Na escolha de uma troca, as miniaturas e a ampliação usam as imagens já conhecidas, inclusive a arte preferida.
+
+A preparação da Conta Miau compartilhada está descrita em [Conta Miau e sincronização v1](docs/conta-miau-decks-v1.md).
