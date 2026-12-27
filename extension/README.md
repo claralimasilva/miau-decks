@@ -1,8 +1,14 @@
-# Miau Decks 0.3.21 para Chrome e Brave
+# Miau Decks 0.3.22 para Chrome e Brave
 
 **Desenvolvido por Clara Cavalcante**
 
 Extensão estável Manifest V3 do Miau Decks. A versão de distribuição se identifica como **Miau Decks**. O botão da extensão abre o gerenciador em uma aba própria. Ao clicar de novo, a aba aberta volta ao primeiro plano. Se a aba for duplicada manualmente, apenas a primeira pode editar os decks.
+
+## Novidades da versão 0.3.22
+
+A pilha mostra uma coluna por tipo de carta, com densidade ajustável. Use **Selecionar cartas** para remover várias fichas do deck principal em uma confirmação (uma cópia de cada ou todas; comandante e Sideboard ficam protegidos). A seção **Análise do deck → Melhorias → Recomendadas para este deck** considera as funções conhecidas do comandante e a composição local do deck, apresentando os critérios de sugestão. Em Ajustes ficam os menus **Exportar backup** e **Importar backup** (TXT/JSON); o botão **Importar deck** mantém o anexo TXT no topo.
+
+Na busca avulsa, **Outras artes** abre uma comparação temporária de impressões, sem gravar preferência ou mudar preços. O contador de cartas parecidas acompanha os resultados exibidos. A página de produto MYP pode usar também o caminho /outros se a cotação identificar a carta e o endereço passar pela validação; sem prova, mantém o catálogo e a cópia do nome. Abrir links externos não acrescenta chamadas de preço. A Conta Miau continua desativada.
 
 ## Instalação local
 
@@ -53,7 +59,7 @@ Nos quadros de preços, os títulos dos provedores são links externos. MYP Card
 
 As miniaturas de cartas candidatas a sair abrem um popup de ampliação; fechar retorna à mesma seleção, sem confirmar uma troca. O link Ver na LigaMagic está disponível nas fichas e popups.
 
-A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, com até oito cartas sobrepostas por coluna e três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
+A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, em uma coluna por tipo, com três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
 
 Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão direito. A confirmação informa o deck, a seção e a quantidade, e permite remover uma cópia ou todas. Comandantes exigem desmarcação explícita primeiro. A remoção reduz apenas o registro escolhido, ajusta o número na coleção ao limite restante e não altera outras cartas, preços ou anotações. **Desfazer última alteração** restaura a lista anterior enquanto ela ainda corresponder à revisão esperada nesta sessão.
 
