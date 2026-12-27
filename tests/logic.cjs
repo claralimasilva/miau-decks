@@ -8,7 +8,7 @@ async function testSimilarCounter(doc,api){
     const host=doc.body.createDiv();
     let requests=0,resolve;
     const fake={selected:c,selectionEpoch:1,plugin:{settings:{maxSimilar:6}},commanderColors:()=>null,similarCache:cache,scry:async()=>{requests++;return new Promise(r=>resolve=r);}};
-    const render=()=>api.MiauDecksView.prototype.renderSimilar.call(fake,host);
+    const render=()=>api.MiauDecksView.prototype.renderSimilar.call(fake,host,c);
     const count=()=>host.querySelector('.miau-decks-similar h3').textContent;
     try{
         cache.set(key,[]);
@@ -206,14 +206,23 @@ async function testPilePresentation(plugin,view,doc,helpers){
     assert.equal(doc.querySelector('.miau-decks-list').dataset.pileDensity,'wide');
     assert.equal(helpers.readListPresentation(window.localStorage).mode,'pile');
     assert.equal(helpers.readListPresentation(window.localStorage).density,'wide');
-    const tile=doc.querySelector('.miau-decks-stack-card');tile.onclick();
-    const zoom=doc.querySelector('.miau-decks-zoom-modal');assert.ok(zoom);
-    assert.equal(zoom.querySelector('h2').textContent,tile.querySelector('.miau-decks-stack-title').textContent);
-    assert.equal(zoom.querySelector('.miau-decks-stack-zoom-meta').textContent,tile.getAttribute('aria-description').replace(' · Comentário',' · Comentário disponível na ficha'));
-    assert.ok(Array.from(zoom.querySelectorAll('button')).find(x=>x.textContent==='Ver ficha'));
-    Array.from(zoom.querySelectorAll('button')).find(x=>x.textContent==='Fechar visualização').onclick();
-    assert.strictEqual(view.selectedRow,selected,'preview must not select row');
-    assert.equal(JSON.stringify(plugin.decks),rows);assert.equal(JSON.stringify(plugin.priceQuotes),quotes);assert.equal(window.requests.length,requests);
+    const tile=doc.querySelector('.miau-decks-stack-card'),name=tile.querySelector('.miau-decks-stack-title').textContent;
+    const row=view.deck.find(r=>r.name===name),card=view.cache.get(name.toLowerCase());assert.ok(row&&card);
+    const originalArt=card.image_uris,originalCache=new Map(view.similarCache),similarKey=card.oracle_id+'|'+(view.commanderColors()?.join('')||'card')+'|'+plugin.settings.maxSimilar;
+    card.image_uris={normal:url,small:url,large:url};view.similarCache.set(similarKey,[]);
+    try{
+        const list=doc.querySelector('.miau-decks-list');list.scrollTop=27;await tile.onclick();
+        assert.strictEqual(view.selectedRow,row,'pile selects the full detail just like grid');
+        assert.equal(detail.querySelector('.miau-decks-name').textContent,name);
+        assert.ok(detail.querySelector('.miau-decks-actions'));assert.ok(detail.querySelector('.miau-decks-price'));
+        assert.equal(doc.querySelector('.miau-decks-zoom-modal'),null);assert.equal(list.scrollTop,27);
+        assert.ok(tile.classList.contains('is-selected'));
+        detail.querySelector('.miau-decks-zoom-card').onclick();
+        const zoom=doc.querySelector('.miau-decks-zoom-modal');assert.ok(zoom);assert.equal(zoom.querySelector('h2').textContent,name);
+        Array.from(zoom.querySelectorAll('button')).find(x=>x.textContent==='Fechar visualização').onclick();
+        assert.strictEqual(view.selectedRow,row);
+        assert.equal(JSON.stringify(plugin.decks),rows);assert.equal(JSON.stringify(plugin.priceQuotes),quotes);assert.equal(window.requests.length,requests);
+    }finally{card.image_uris=originalArt;view.similarCache=originalCache;}
     button('Grade').onclick();
     assert.equal(doc.querySelectorAll('.miau-decks-card-grid>.miau-decks-card-tile').length,gridCount);
     assert.strictEqual(doc.querySelector('.miau-decks-detail'),detail);

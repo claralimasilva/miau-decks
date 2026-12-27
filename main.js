@@ -1197,9 +1197,9 @@ class MiauDecksView extends obsidian_1.ItemView {
         img.hidden=false;tile.classList.remove('is-art-missing');img.src=url;
     }
     renderCardTile(root, card, pile=false,bulkEligible=this.bulkEligible(card)) {
-        const tile = root.createEl('button', { cls: 'miau-decks-card-tile'+(pile?' miau-decks-stack-card':''),attr:{type:'button','aria-label':pile?'Ampliar '+card.name:card.name} });
+        const tile = root.createEl('button', { cls: 'miau-decks-card-tile'+(pile?' miau-decks-stack-card':''),attr:{type:'button','aria-label':card.name} });
         tile.dataset.rowKey=rowKey(card);
-        tile.dataset.bulkEligible=String(bulkEligible);tile.dataset.bulkName=card.name;tile.dataset.normalLabel=pile?'Ampliar '+card.name:card.name;
+        tile.dataset.bulkEligible=String(bulkEligible);tile.dataset.bulkName=card.name;tile.dataset.normalLabel=card.name;
         if (this.selectedRow && rowKey(card)===rowKey(this.selectedRow)) tile.addClass('is-selected');
         const img = tile.createEl('img', { cls: 'miau-decks-grid-art', attr: { alt: card.name, loading: 'lazy' } });
         const cached=this.cache.get(canon(card.name));const url=visualFaces(card,cached,'small')[0]?.url||'';
@@ -1216,8 +1216,20 @@ class MiauDecksView extends obsidian_1.ItemView {
             const heading=tile.createSpan({cls:'miau-decks-stack-heading',attr:{'aria-hidden':'true'}});
             heading.createSpan({cls:'miau-decks-stack-title',text:card.name});
             heading.createSpan({cls:'miau-decks-stack-meta',text:meta});
-            tile.onclick=()=>openCardZoom(this.app,cached||{name:card.name},card,tile,()=>{if(this.plugin.getActiveDeck()?.cards===this.deck&&this.deck.includes(card)&&this.deck.filter(row=>rowKey(row)===rowKey(card)).length===1)this.selectRow(card);},(...args)=>this.previewArts(...args));
-        }else tile.onclick=()=>this.selectRow(card);
+            // The visual copy rises over the pile, not its hit area. The
+            // original button remains under the next exposed strip.
+            let hover=null;
+            const leave=()=>{hover?.remove();hover=null;};
+            tile.onpointerenter=e=>{
+                if(e.pointerType!=='mouse'||this.bulkSelection||!img.complete||!img.naturalWidth||img.hidden||!img.getAttribute('src'))return;
+                leave();
+                hover=root.createEl('img',{cls:'miau-decks-stack-hover',attr:{src:img.currentSrc||img.getAttribute('src'),alt:'','aria-hidden':'true'}});
+                hover.style.top=tile.offsetTop+'px';hover.style.left=tile.offsetLeft+'px';
+                hover.style.width=tile.offsetWidth+'px';hover.style.height=tile.offsetHeight+'px';
+            };
+            tile.onpointerleave=leave;tile.onpointercancel=leave;
+        }
+        tile.onclick=()=>this.selectRow(card);
         const activate=tile.onclick;tile.createSpan({cls:'miau-decks-bulk-mark',attr:{'aria-hidden':'true',hidden:''}});
         tile.onclick=e=>{if(this.bulkSelection||e?.ctrlKey||e?.metaKey){if(this.bulkEligible(card)){e?.preventDefault?.();this.toggleBulkRow(card);}return;}return activate();};
         tile.oncontextmenu=e=>{if(this.bulkSelection){e.preventDefault();return;}if(!S.Menu)return;e.preventDefault();const menu=new S.Menu();if(card.board!=='Sideboard')menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Alterar comandantes':'Definir como comandante');item.setIcon?.('crown');item.onClick(()=>this.openCommanderSelection(card));});menu.addItem(item=>{item.setTitle(card.board==='Commander'?'Remover do deck (desmarque comandante primeiro)':'Remover do deck');item.setIcon?.('trash');item.onClick(()=>this.openRemoveCard(card,tile));});menu.showAtMouseEvent(e);};
