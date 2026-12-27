@@ -7,7 +7,7 @@
 - Busca de cartas avulsas, comparação de impressões em grade e ampliação em popup, com cópia da arte em PNG.
 - Visualização Grade/Pilha, categorias de funções automáticas ampliadas, remoção e troca de cartas com confirmação, inclusive inclusão pela busca avulsa.
 - Links de carta nos quadros MYP Cards e LigaMagic, preservando cotações; melhorias de foco/fechamento e destaque da busca de melhorias.
-- Exportação/importação TXT e JSON no cabeçalho da extensão, com anexo TXT e proteção dos decks existentes. TXT não inclui informações adicionais do backup.
+- Exportação/importação TXT e JSON em Ajustes da extensão, com anexo TXT pelo botão Importar deck e proteção dos decks existentes. TXT não inclui informações adicionais do backup.
 - Mesmo plugin, extensão, identidade de listagem e permissões; sem ativar sincronização.
 
 ## Versão 0.3.20
@@ -154,4 +154,4 @@ Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão di
 
 Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao deck** prepara uma inclusão confirmada; com 100 cartas, oferece a escolha do que sai. **Trocar por outra carta** permite a mesma revisão mesmo abaixo de 100. Só cartas com identidade e legalidade confirmadas nos metadados retornados podem entrar; uma carta já existente no deck ou Sideboard não é duplicada, e comandantes não podem sair numa troca. Nenhuma transferência ou consulta de preço acontece apenas ao procurar ou ampliar uma carta.
 
-Na extensão, **Exportar** e **Importar** no cabeçalho abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander e Sideboard); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
+Na extensão, **Exportar backup** e **Importar backup** em Ajustes abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander e Sideboard); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
