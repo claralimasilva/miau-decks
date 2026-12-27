@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {parseHTML}=require('linkedom');
 const {window}=parseHTML('<html><body><div id="root"></div></body></html>');
-window.localStorage={getItem:()=>null,setItem:()=>{}};window.URL=URL;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;
+window.localStorage={getItem:()=>null,setItem:()=>{}};window.URL=URL;window.URLSearchParams=URLSearchParams;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;
 const sandbox=vm.createContext(window);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'mock.js'),'utf8'),sandbox);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.artHelpers={artPreference,visualFaces,printSearchUrl,confirmedPrintSearch,preserveImportedRows};',sandbox);

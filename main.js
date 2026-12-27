@@ -1652,7 +1652,7 @@ class DeckAnalysisModal extends S.Modal {
         const body=dialog.createDiv({cls:'miau-decks-improvements-detail-body'});
         const image=visualFaces(null,card,'large')[0];if(image){const preview=body.createEl('button',{cls:'miau-decks-improvements-image-zoom',attr:{type:'button','aria-label':'Ampliar '+card.name}});preview.createEl('img',{attr:{src:image.url,alt:image.name}});preview.onclick=()=>openCardZoom(this.app,card,null,preview);}
         const info=body.createDiv();info.createEl('p',{text:card.type_line||''});renderSuggestionRoles(info,card);info.createEl('p',{cls:'miau-decks-oracle',text:oracleText(card)||'Texto Oracle indisponível.'});info.createEl('p',{text:improvementPriceLabel(card,rate)});
-        const sf=safeUrl(card.scryfall_uri,['scryfall.com']);if(sf)info.createEl('a',{text:'Conferir no Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});
+        const sf=safeUrl(card.scryfall_uri,['scryfall.com']);if(sf)info.createEl('a',{text:'Conferir no Scryfall',href:sf,attr:{target:'_blank',rel:'noopener noreferrer'}});renderLigaCardLink(info,card);
         this.renderSuggestionAddition(dialog,card);
         close.focus?.();
     }

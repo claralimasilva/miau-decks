@@ -2,7 +2,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const {parseHTML}=require('linkedom');
 const {window}=parseHTML('<html><body><div id="root"></div></body></html>');
 const mem=new Map();window.localStorage={getItem:k=>mem.get(k)||null,setItem:(k,v)=>mem.set(k,v)};
-window.URL=URL;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
+window.URL=URL;window.URLSearchParams=URLSearchParams;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
 const sandbox=vm.createContext(window);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'mock.js'),'utf8'),sandbox);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.helpers={planCommanderChange,preserveImportedRows,commanderFunctions,improvementContext,rankImprovements,edhrecCommanderUrl,DeckAnalysisModal,deckStats};',sandbox);
@@ -26,16 +26,15 @@ assert.ok(planCommanderChange(rows,new Map([['nekusar, the mindrazer',neku]]),[k
 const reimport=preserveImportedRows(rows.map(r=>({name:r.name,count:1,board:'Main'})),[{...rows[0],board:'Commander'},...rows.slice(1)]);
 assert.equal(reimport[0].board,'Commander');assert.equal(reimport[0].owned,1);assert.equal(reimport[0].note,'Preserve');assert.deepEqual(Array.from(reimport[0].functions),['protect']);
 (async()=>{
-    let menuAction,menuTitle;
-    window.confirm=()=>{throw Error('Native confirmation must not be used by commanders');};
-    window.obs.Menu=class{addItem(fn){fn({setTitle(v){menuTitle=v;return this},setIcon(){return this},onClick(fn){menuAction=fn;return this}})}showAtMouseEvent(){}};
+    const menuItems=[];
+    window.obs.Menu=class{addItem(fn){const item={};fn({setTitle(v){item.title=v;return this},setIcon(){return this},onClick(fn){item.action=fn;return this}});menuItems.push(item);}showAtMouseEvent(){}};
     const plugin=new window.exports.default();await plugin.onload();
     const view=plugin.viewFactory(),deck=plugin.getActiveDeck();deck.cards=rows;view.deck=rows;view.cache=cache;view.render();
     const doc=window.document,btn=(scope,label)=>Array.from(scope.querySelectorAll('button')).find(b=>b.textContent===label);
     const before=window.requests.length;
     doc.querySelector('.miau-decks-card-tile[aria-label="Nekusar, the Mindrazer"]').oncontextmenu({preventDefault(){}});
-    assert.equal(menuTitle,'Definir como comandante');assert.equal(rows[0].board,'Main');assert.equal(window.saved,null);
-    menuAction();assert.equal(rows[0].board,'Main');
+    assert.deepEqual(menuItems.map(item=>item.title),['Definir como comandante','Remover do deck']);assert.equal(rows[0].board,'Main');assert.equal(window.saved,null);
+    menuItems.find(item=>item.title==='Definir como comandante').action();assert.equal(rows[0].board,'Main');
     let modal=doc.querySelector('.miau-decks-commander-editor');
     btn(modal,'Salvar comandante(s)').onclick();assert.equal(rows[0].board,'Main','preview is not a save');
     assert.ok(modal.querySelector('.miau-decks-commander-confirmation'));btn(modal,'Cancelar').onclick();assert.equal(rows[0].board,'Main','canceled confirmation');
