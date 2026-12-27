@@ -6,6 +6,10 @@
 
 A edição estável do Miau Decks mantém o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
 
+## Procurar cartas avulsas
+
+Use o botão **Procurar cartas avulsas**, no topo, para buscar por nome no Scryfall sem depender de um deck ativo. Confirme a busca pelo botão ou Enter, escolha um dos resultados e abra a ficha, arte ampliada e preços das fontes existentes. Nenhuma carta é adicionada, nenhum deck é criado, e abrir a ficha não consulta preços. A pesquisa usa até 24 resultados da primeira página (refine o nome se necessário), cache local de sessão e o mesmo limite de requisições Scryfall. Fechar a janela descarta a seleção; uma resposta já solicitada pode terminar sem mudar o painel.
+
 ## Importação e serviços de rede (0.3.17)
 
 Você pode colar uma lista de cartas, com quantidades e seções Commander/Sideboard, ou um link HTTPS de deck público do Moxfield no formato `https://moxfield.com/decks/ID` (ID de 22 caracteres, também aceita `www`). O plugin consulta apenas o endpoint fixo da API2 com esse ID público, sem token ou senha. Não abre a URL informada, não consulta páginas genéricas nem extrai nomes de HTML. Para LigaMagic e outros sites, use Exportar/Copiar lista e cole o texto original. Se o Moxfield recusar o acesso ou fornecer resposta incompleta, a lista local permanece e você pode colar a lista manualmente. A API `requestUrl` do Obsidian é usada para manter a compatibilidade de importação; ela não expõe controle de redirecionamentos HTTP do servidor. O plugin não segue URLs provenientes da resposta nem possui fallback para outros sites.

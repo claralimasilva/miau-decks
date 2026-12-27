@@ -445,6 +445,11 @@ function card(name, type, index) {
   };
 }
 
+const looseFixtures = [
+  { ...card('Avulsa de teste A', 'Instant', 701), id: mockOracle(801) },
+  { ...card('Avulsa de teste B', 'Sorcery', 702), id: mockOracle(802) },
+];
+
 const preferredPrinting = {
   ...cards[0], id: mockOracle(900), set_name: 'Edição de teste', collector_number: '42',
   image_uris: undefined,
@@ -512,7 +517,9 @@ async function intercept(context, observed, all = []) {
       const { identifiers } = request.postDataJSON();
       await route.fulfill({ json: { data: identifiers.map(({ name }) => cards.find(item => item.name === name)) } });
     } else if (url.hostname === 'api.scryfall.com' && url.pathname === '/cards/search') {
-      if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
+      if (url.searchParams.get('q') === 'name:"Avulsa de teste"' && url.searchParams.get('unique') === 'cards') {
+        await route.fulfill({ json: { object: 'list', data: looseFixtures, has_more: false } });
+      } else if (url.searchParams.get('q') === 'oracleid:' + cards[0].oracle_id && url.searchParams.get('unique') === 'prints') {
         await route.fulfill({ json: { data: [preferredPrinting], has_more: false } });
       } else {
         await route.fulfill({ json: { data: [cards[2]], has_more: false } });
@@ -595,6 +602,33 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
       (await worker.evaluate(() => chrome.storage.local.get('miau-decks-privacy')))['miau-decks-privacy'],
       { version: 1, accepted: true },
     );
+    // The standalone catalogue is independent of deck selection and storage.
+    const beforeLoose = await page.evaluate(async () =>
+      (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const looseRequests = () => allRequests.filter(value =>
+      new URL(value).searchParams.get('q') === 'name:"Avulsa de teste"');
+    await click('Procurar cartas avulsas');
+    const loose = page.locator('dialog.miau-decks-loose-shell');
+    await loose.getByRole('heading', { name: 'Procurar cartas avulsas' }).waitFor();
+    assert.equal(looseRequests().length, 0);
+    await loose.getByLabel('Nome da carta avulsa').fill('Avulsa de teste');
+    await loose.getByLabel('Nome da carta avulsa').press('Enter');
+    await loose.getByRole('button', { name: /Avulsa de teste A/ }).waitFor();
+    assert.equal(await loose.locator('.miau-decks-loose-result').count(), 2);
+    await loose.getByRole('button', { name: /Avulsa de teste A/ }).click();
+    await loose.getByRole('heading', { name: 'Avulsa de teste A' }).waitFor();
+    assert.equal(await loose.locator('.miau-decks-price').count(), 2);
+    assert.equal(await loose.locator('.miau-decks-actions').count(), 0);
+    await loose.getByRole('button', { name: 'Ampliar Avulsa de teste A' }).click();
+    const zoom = page.locator('dialog').filter({ has: page.locator('.miau-decks-zoom-modal') });
+    await zoom.locator('img').waitFor();
+    await zoom.getByRole('button', { name: 'Fechar', exact: true }).click();
+    await loose.getByRole('button', { name: 'Fechar busca' }).click();
+    await loose.waitFor({ state: 'hidden' });
+    assert.equal(looseRequests().length, 1);
+    assert.deepEqual(requests, [], 'standalone preview must not query prices');
+    assert.deepEqual(await page.evaluate(async () =>
+      (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']), beforeLoose);
     await click('Importar deck');
     await page.locator('textarea').fill('Commander\n1 Líder de Teste\n\nSideboard\n3 Terreno de Teste');
     await click('Importar');

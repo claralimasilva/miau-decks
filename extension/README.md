@@ -13,6 +13,10 @@ Extensão estável Manifest V3 do Miau Decks. A versão de distribuição se ide
 
 Depois de atualizar o código, gere o build novamente e clique em **Recarregar** na tela de extensões. Use o mesmo perfil e o mesmo caminho da pasta carregada para manter a identidade local da extensão.
 
+## Procurar cartas avulsas
+
+O botão no topo abre uma busca por nome independente dos decks. Escolha a ficha e amplie a arte; use Consultar nos quadros de preços somente quando desejar. Nenhum resultado modifica os decks ou a seleção atual. A busca é limitada à primeira página do Scryfall (até 24 resultados) e reutiliza cache e limite de requisições existentes. Não envia a lista do deck, comentários ou chaves ao Scryfall.
+
 ## Decks e backups
 
 O gerenciador usa a interface, o CSS, as variáveis de tipografia e a lógica do plugin. Isso inclui importação de lista ou deck público do Moxfield, comandantes, coleção, categorias, funções, comentários, artes, comparações, melhorias, estatísticas e cotações. A extensão fornece as cores clara e escura e as fontes de sistema utilizadas na ausência do tema do Obsidian.

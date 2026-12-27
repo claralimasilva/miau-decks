@@ -416,6 +416,87 @@ class TextPromptModal extends obsidian_1.Modal {
     }
     onClose() { this.contentEl.empty(); }
 }
+
+// Standalone catalogue lookup: the input is a bounded name, not Scryfall
+// advanced syntax. Responses are snapshots for display/quotes only.
+function looseCardQuery(value){
+    if(typeof value!=='string')return null;
+    const name=value.normalize('NFC').trim().replace(/\s+/g,' ');
+    if(name.length<2||name.length>100||/[\x00-\x1f\x7f"\\]/.test(value))return null;
+    return name;
+}
+function looseCardSnapshot(card){
+    if(card?.object!=='card'||!uuid(card.id)||typeof card.name!=='string'||!card.name.trim()||card.name.length>200)return null;
+    const text=(v,limit=200)=>typeof v==='string'?v.slice(0,limit):'';
+    const images=v=>v&&typeof v==='object'?Object.fromEntries(['small','normal','large'].map(k=>[k,artImage(v[k])])):undefined;
+    const faces=Array.isArray(card.card_faces)?card.card_faces.filter(f=>f&&typeof f==='object').slice(0,2).map(f=>({name:text(f.name),oracle_text:text(f.oracle_text,4000),image_uris:images(f.image_uris)})):undefined;
+    return {object:'card',id:card.id,oracle_id:uuid(card.oracle_id)?card.oracle_id:undefined,
+        name:card.name,printed_name:text(card.printed_name),mana_cost:text(card.mana_cost),
+        type_line:text(card.type_line,240),oracle_text:typeof card.oracle_text==='string'?text(card.oracle_text,4000):undefined,
+        image_uris:images(card.image_uris),card_faces:faces,set:text(card.set,20),set_name:text(card.set_name,120),
+        collector_number:text(card.collector_number,30),tcgplayer_id:Number.isSafeInteger(card.tcgplayer_id)?card.tcgplayer_id:undefined,
+        scryfall_uri:safeUrl(card.scryfall_uri,['scryfall.com'])};
+}
+class LooseCardSearchModal extends S.Modal {
+    constructor(app,view,trigger){super(app);this.view=view;this.trigger=trigger;this.epoch=0;this.closed=false;}
+    onOpen(){
+        const root=this.contentEl;root.empty();root.addClass('miau-decks-loose-search');
+        (this.modalEl??root.closest('.modal'))?.addClass('miau-decks-loose-shell');
+        root.createEl('h2',{text:'Procurar cartas avulsas'});
+        root.createEl('p',{cls:'miau-decks-loose-note',text:'Consulte cartas por nome, sem adicionar ou alterar nenhum deck.'});
+        const controls=root.createDiv({cls:'miau-decks-loose-controls'});
+        this.input=controls.createEl('input',{type:'text',attr:{'aria-label':'Nome da carta avulsa',placeholder:'Nome da carta',maxlength:'100'}});
+        this.searchButton=controls.createEl('button',{text:'Pesquisar',attr:{type:'button'}});
+        controls.createEl('button',{text:'Fechar busca',attr:{type:'button'}}).onclick=()=>this.close();
+        this.status=root.createDiv({cls:'miau-decks-loose-note',attr:{role:'status','aria-live':'polite'}});
+        const area=root.createDiv({cls:'miau-decks-loose-area'});
+        this.results=area.createDiv({cls:'miau-decks-loose-results'});
+        this.detail=area.createDiv({cls:'miau-decks-view miau-decks-loose-detail',attr:{tabindex:'-1'}});
+        this.input.oninput=()=>{this.epoch++;this.results.empty();this.detail.empty();this.status.setText('Clique em Pesquisar ou pressione Enter.');this.searchButton.disabled=false;};
+        this.input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(!this.searchButton.disabled)this.search();}};
+        this.searchButton.onclick=()=>this.search();
+        this.status.setText('Clique em Pesquisar ou pressione Enter.');
+        this.input.focus();
+    }
+    current(epoch){return !this.closed&&this.epoch===epoch&&this.contentEl.isConnected!==false&&
+        (typeof this.modalEl?.open!=='boolean'||this.modalEl.open);}
+    async search(){
+        if(this.closed)return;
+        const name=looseCardQuery(this.input.value),epoch=++this.epoch;
+        this.results.empty();this.detail.empty();
+        if(!name){this.status.setText('Digite um nome de 2 a 100 caracteres, sem aspas ou controles.');return;}
+        this.searchButton.disabled=true;this.status.setText('Buscando no Scryfall…');
+        try{
+            const result=await this.view.looseCards(name);
+            if(!this.current(epoch))return;
+            this.status.setText(result.cards.length
+                ? result.cards.length+' carta(s). Escolha uma para ver a ficha.'+(result.more?' Mais resultados disponíveis; refine o nome.':'')
+                : 'Nenhuma carta encontrada.');
+            for(const card of result.cards){
+                const button=this.results.createEl('button',{cls:'miau-decks-loose-result',attr:{type:'button','aria-pressed':'false'}});
+                const img=visualFaces(null,card,'small')[0];if(img)button.createEl('img',{attr:{src:img.url,alt:'',loading:'lazy'}});
+                const labels=button.createDiv();labels.createEl('strong',{text:card.name});
+                if(card.printed_name&&card.printed_name!==card.name)labels.createEl('small',{text:card.printed_name});
+                labels.createEl('small',{text:card.type_line});
+                if(card.set_name||card.set)labels.createEl('small',{text:[card.set_name||card.set,card.collector_number].filter(Boolean).join(' · #')});
+                button.onclick=()=>{
+                    if(!this.current(epoch))return;
+                    for(const item of this.results.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===button));
+                    this.detail.empty();
+                    this.view.renderCardFace(this.detail,card,null);
+                    this.detail.focus?.();
+                };
+            }
+        }catch(error){
+            if(this.current(epoch))this.status.setText(error?.status===429||error?.status===403?'Limite temporário do Scryfall. Aguarde antes de pesquisar novamente.':error?.busy?'Aguarde a consulta anterior terminar.':'Não foi possível buscar cartas. Tente novamente.');
+        }finally{if(this.current(epoch))this.searchButton.disabled=false;}
+    }
+    onClose(){
+        this.closed=true;this.epoch++;this.contentEl.empty();
+        if(this.view.looseSearchModal===this)this.view.looseSearchModal=null;
+        if(this.trigger?.isConnected)this.trigger.focus?.();
+    }
+}
 class MiauDecksView extends obsidian_1.ItemView {
     constructor(leaf, plugin) {
         super(leaf);
@@ -428,13 +509,14 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.collectionFilter = 'Todos';
         this.selectedRow = null; this.comparison=null; this.selectionEpoch=0; this.similarCache=new Map(); this.improvementCache=new Map(); this.pendingCards=new Map();this.pendingPrices=new Map();this.savingCommanders=false;this.savingSuggestion=false;this.suggestionUndo=null;this.printCache=new Map();this.printPending=new Map();this.savingArt=false;this.artPicker=null;
         this.plugin = plugin;
+        this.looseCache=new Map();this.loosePending=new Map();this.looseSearchModal=null;
     }
 // @obsidian begin
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Miau Decks'; }
 // @obsidian end
     async onOpen() { this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
-    async onClose() { this.selectionEpoch++; this.closeArtPicker(); this.contentEl.empty(); }
+    async onClose() { this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.contentEl.empty(); }
     render({preserveScroll=true}={}) {
         if(this.artPicker&&!this.artPicker.selectionCurrent())this.closeArtPicker();
         const previous = preserveScroll ? this.contentEl.querySelector('.miau-decks-list')?.scrollTop || 0 : 0;
@@ -445,6 +527,8 @@ class MiauDecksView extends obsidian_1.ItemView {
         const app = root.createDiv({ cls: 'miau-decks-app' });
         const toolbar = app.createDiv({ cls: 'miau-decks-toolbar' });
         toolbar.createSpan({ cls: 'miau-decks-title', text: 'Miau Decks' });
+        const looseBtn=toolbar.createEl('button',{text:'Procurar cartas avulsas',attr:{type:'button'}});
+        looseBtn.onclick=()=>{if(this.looseSearchModal)return;const modal=new LooseCardSearchModal(this.app,this,looseBtn);this.looseSearchModal=modal;modal.open();};
         const selector = toolbar.createEl('select', { cls: 'miau-decks-deck-selector' });
         const active = this.plugin.getActiveDeck();
         for (const deck of this.plugin.decks) {
@@ -914,6 +998,25 @@ class MiauDecksView extends obsidian_1.ItemView {
             this.similarCache.set(key,cards);return cards;};
         const display=async()=>{status.setText('Buscando…');grid.empty();try{const cards=await load();if(!wrap.isConnected)return;status.setText(cards.length?'Sugestões por tipo, cores e habilidades; confira as regras.':'Nenhuma sugestão encontrada.');for(const card of cards){const tile=grid.createDiv({cls:'miau-decks-similar-tile'});const b=tile.createEl('button',{attr:{title:card.name,'aria-label':'Comparar '+card.name}});b.dataset.cardKey=card.oracle_id||canon(card.name);b.toggleClass('is-selected',!!this.comparison&&b.dataset.cardKey===(this.comparison.oracle_id||canon(this.comparison.name)));b.createEl('img',{attr:{alt:card.name,src:artUrl(card,'normal'),loading:'lazy'}});b.onclick=()=>this.selectSimilar(card);renderSuggestionRoles(tile,card);}}catch(e){if(!wrap.isConnected)return;status.setText(e.status===429?'Limite temporário do Scryfall. Tente mais tarde.':'Não foi possível buscar similares.');const retry=status.createEl('button',{text:'Tentar novamente'});retry.onclick=()=>display();}};
         await display();
+    }
+    async looseCards(input){
+        const name=looseCardQuery(input);if(!name)throw Error('Nome inválido');
+        const key=canon(name),now=Date.now(),cached=this.looseCache.get(key);
+        if(cached&&now>=cached.at&&now-cached.at<900000){this.looseCache.delete(key);this.looseCache.set(key,cached);return cached.result;}
+        if(this.loosePending.has(key))return this.loosePending.get(key);
+        if(this.loosePending.size){const error=Error('Consulta em andamento');error.busy=true;throw error;}
+        const work=(async()=>{
+            let response;
+            try{response=await this.scry({url:API+'/cards/search?q='+encodeURIComponent('name:"'+name+'"')+'&unique=cards&order=name&page=1'});}
+            catch(error){if(error?.status!==404)throw error;response={object:'list',data:[],has_more:false};}
+            if(response?.object!=='list'||!Array.isArray(response.data)||response.data.length>175)throw Error('Resposta inválida');
+            const seen=new Set(),cards=[];
+            for(const row of response.data){const card=looseCardSnapshot(row),id=card?.oracle_id||card?.id;if(!card||seen.has(id))continue;seen.add(id);cards.push(card);}
+            const result={cards:cards.slice(0,24),more:response.has_more===true||cards.length>24};
+            this.looseCache.delete(key);this.looseCache.set(key,{at:Date.now(),result});while(this.looseCache.size>12)this.looseCache.delete(this.looseCache.keys().next().value);
+            return result;
+        })().finally(()=>this.loosePending.delete(key));
+        this.loosePending.set(key,work);return work;
     }
     async scry(args){return this.plugin.scry(args);}
     async fetchCard(name){const key=canon(name);if(this.cache.has(key))return this.cache.get(key);if(this.pendingCards.has(key))return this.pendingCards.get(key);const task=(async()=>{try{const c=await this.scry({url:`${API}/cards/named?fuzzy=${encodeURIComponent(name)}`});if(c.object!=='card')return null;this.cache.set(key,c);return c;}catch(e){new S.Notice(e.status===429?'Limite temporário do Scryfall.':'Carta indisponível: '+name);return null;}finally{this.pendingCards.delete(key);}})();this.pendingCards.set(key,task);return task;}
