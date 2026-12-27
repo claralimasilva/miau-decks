@@ -10,6 +10,22 @@ function testProviderLinks(api){
     assert.equal(api.providerLink('myp',{...card,tcgplayer_id:999},exact).kind,'catalog');
     assert.equal(api.providerLink('myp',{...card,name:'Outra carta'},exact).kind,'catalog');
     assert.equal(api.providerLink('myp',card,{...exact,urlProof:undefined}).kind,'catalog','legacy quote no proof');
+    // The public example proves the route's grammar, not its edition or ID
+    // in the response. Use a separate synthetic row for identity tests.
+    const publicExample='https://mypcards.com/outros/produto/320027/nekusar-o-arrasador-de-mentes';
+    assert.equal(api.mypProductUrl(publicExample),publicExample);
+    const alternateRoute='/outros/produto/123456/carta-teste';
+    const quoteOutros=api.quoteMyp({cards:[{...row,link:alternateRoute}]},card);
+    assert.equal(api.providerLink('myp',card,quoteOutros).href,'https://mypcards.com'+alternateRoute);
+    assert.equal(api.providerLink('myp',{...card,set:'SLD'},quoteOutros).kind,'catalog');
+    assert.equal(api.providerLink('myp',{...card,name:'Carta diferente'},quoteOutros).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,{...quoteOutros,urlProof:undefined}).kind,'catalog');
+    assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,name_en:'Carta diferente',link:alternateRoute}]},card)).kind,'catalog');
+    for(const link of ['https://other.example/outros/produto/123456/carta-teste','https://mypcards.com.evil.test/outros/produto/123456/carta-teste','https://mypcards.com:443/outros/produto/123456/carta-teste','https://user@mypcards.com/outros/produto/123456/carta-teste','https://mypcards.com/outros/produto/123456/carta-teste?x=1','https://mypcards.com/outros/produto/123456/carta-teste#x','//mypcards.com/outros/produto/123456/carta-teste','/outros/produto/123456/%2e%2e','/outros/produto/123456/a%2fb','/outros/produto/123456/../carta','/outros/produto/123456/carta/','/other/produto/123456/carta','/outros/edicao/123456/carta','/outros/produto/0/carta']){
+        assert.equal(api.mypProductUrl(link),'');
+        assert.equal(api.providerLink('myp',card,api.quoteMyp({cards:[{...row,link}]},card)).kind,'catalog');
+        assert.equal(api.providerLink('myp',card,{...quoteOutros,url:link}).kind,'catalog');
+    }
     const other={...row,edition_code:'SLD',tcg_productId:456,min_price:'2.00',link:'https://mypcards.com/magic/produto/191185/carta-teste'};
     const across=api.quoteMyp({cards:[other]},card);
     assert.equal(api.providerLink('myp',card,across).href,other.link);

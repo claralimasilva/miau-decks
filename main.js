@@ -243,7 +243,7 @@ function mypProductUrl(value){
     if(typeof value!=='string'||value.length>512||!value)return '';
     // Exact grammar: no credentials, ports, query, fragments, percent-escapes,
     // traversal, protocol-relative URLs or arbitrary hosts can match.
-    const match=/^(https:\/\/(?:www\.)?mypcards\.com)?(\/magic\/produto\/[1-9]\d{0,15}\/[a-z0-9]+(?:[-_][a-z0-9]+)*)$/.exec(value);
+    const match=/^(https:\/\/(?:www\.)?mypcards\.com)?(\/(?:magic|outros)\/produto\/[1-9]\d{0,15}\/[a-z0-9]+(?:[-_][a-z0-9]+)*)$/.exec(value);
     return match&&match[0]===value?(match[1]||'https://mypcards.com')+match[2]:'';
 }
 function mypLinkProof(value){
