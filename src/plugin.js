@@ -1249,7 +1249,12 @@ class MiauDecksView extends obsidian_1.ItemView {
         const deck = this.plugin.getActiveDeck();
         if (!deck || this.plugin.decks.length <= 1)
             return;
-        const linked = this.plugin.syncController?.overview().entries.find(entry => entry.id === deck.syncId && !entry.paused);
+        // A linked deletion may happen immediately after restart, before
+        // opening settings constructs the controller. Warn from the durable
+        // scope, rather than assuming the deck is private at that point.
+        const syncState = this.plugin.syncState;
+        const entry = syncState?.scopes?.[syncState.selected]?.entries?.[deck.syncId];
+        const linked = entry && !entry.paused && !entry.detached && !entry.deleted;
         const confirmed = window.confirm(linked
             ? `Excluir o deck “${deck.name}” neste dispositivo e na próxima sincronização?`
             : `Excluir o deck “${deck.name}”?`);
@@ -2514,11 +2519,29 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         this.syncState = state;
         this.syncSavedDecks = snapshot.decks;
     }
+    localSyncOwner() {
+// @obsidian begin
+        return MiauAccount.localOwner(MiauAccount.obsidianStorage(this.app.secretStorage));
+// @obsidian end
+// @chromium begin
+        return MiauAccount.localOwner(MiauAccount.chromiumStorage(chrome.storage.session));
+// @chromium end
+    }
     async persistDecks(activeId = this.activeDeckId) {
         this.activeDeckId = activeId ?? this.activeDeckId;
-        return this.queueEditorWrite(() => {
+        return this.queueEditorWrite(async () => {
             const state = this.syncState && structuredClone(this.syncState);
-            if (state && this.syncController) DeckEditorSync.capture(state, this.decks, this.syncSavedDecks);
+            if (state) {
+                // The persistent journal is active even before the settings
+                // panel constructs a controller. No network access is needed.
+                // Without matching durable local session ownership, freeze
+                // old scopes; edits remain private and require consent again.
+                if (state.selected != null) {
+                    const owner = await this.localSyncOwner();
+                    if (!owner || owner !== DeckEditorSync.selectedOwner(state)) state.selected = null;
+                }
+                DeckEditorSync.capture(state, this.decks, this.syncSavedDecks);
+            }
             return this.writeEditor(this.editorData(), state);
         });
     }

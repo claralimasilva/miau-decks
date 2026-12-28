@@ -703,6 +703,15 @@ const DeckEditorSync = (() => {
     const empty = () => ({ schema: 2, selected: null, scopes: {} });
     const scope = (state, key = state?.selected) => state?.scopes[key];
     const bySyncId = (decks, id) => decks.find(deck => deck.syncId === id);
+    function selectedOwner(state) {
+        try {
+            const key = state?.selected, active = scope(state, key);
+            if (!key || !active?.bootstrap?.consentEnabled) return null;
+            const tuple = JSON.parse(key);
+            return Array.isArray(tuple) && tuple.length === 3 && typeof tuple[0] === 'string' && tuple[0] &&
+                tuple[1] === active.bootstrap.generation && tuple[2] === active.bootstrap.consentEpoch ? tuple[0] : null;
+        } catch { return null; }
+    }
     const identify = (deck, previous) => {
         if (!previous || !DeckSync.isId(previous.syncId)) deck.syncId = crypto.randomUUID();
         else deck.syncId = previous.syncId;
@@ -720,6 +729,17 @@ const DeckEditorSync = (() => {
         for (const deck of decks) {
             if (!DeckSync.isId(deck.syncId)) continue;
             const original = bySyncId(before, deck.syncId);
+            // An edit outside the consenting scope cannot later become part
+            // of that account's full-deck draft. Keep the old journal and
+            // make this local deck private, requiring fresh consent/identity.
+            const elsewhere = Object.values(state.scopes).some(space =>
+                space !== active && !!space.entries[deck.syncId]);
+            if (original?.id === deck.id && elsewhere && !active?.entries[deck.syncId] &&
+                json(deck) !== json(original)) {
+                delete deck.syncId;
+                for (const row of deck.cards) delete row.syncId;
+                continue;
+            }
             identify(deck, original?.id === deck.id ? original : null);
         }
         for (const [id, entry] of Object.entries(active?.entries ?? {})) {
@@ -821,6 +841,24 @@ const DeckEditorSync = (() => {
             finally { busy = false; }
         };
         const guard = lease => requireSync(lease.isCurrent(), 'session_changed');
+        const clearSelection = async () => {
+            await editor.saveQueue;
+            if (editor.syncState?.selected != null) await editor.syncChange(state => { state.selected = null; });
+        };
+        async function checkedIdentity(read) {
+            let identity;
+            try { identity = await read(); }
+            catch (failure) {
+                if (['oauth_identity', 'oauth_rejected', 'session_clear_failed', 'session_remove_failed'].includes(failure.code)) {
+                    await clearSelection();
+                }
+                throw failure;
+            }
+            if (!identity || (editor.syncState?.selected != null && selectedOwner(editor.syncState) !== identity.owner)) {
+                await clearSelection();
+            }
+            return identity;
+        }
         const send = async (lease, name, body) => {
             guard(lease);
             try {
@@ -829,14 +867,14 @@ const DeckEditorSync = (() => {
                 return result;
             } catch (failure) {
                 if (lease.isCurrent() && failure.code === 'session_revoked') {
-                    await account.revoke();
-                    await editor.syncChange(state => { state.selected = null; });
+                    const results = await Promise.allSettled([account.revoke(), clearSelection()]);
+                    for (const result of results) if (result.status === 'rejected') throw result.reason;
                 }
                 throw failure;
             }
         };
         async function bind(enable = false) {
-            const lease = await account.credential();
+            const lease = await checkedIdentity(account.credential);
             requireSync(lease?.isCurrent(), 'signed_out');
             let bootstrap = DeckSyncV2.validateBootstrap(await send(lease, 'deck_sync_bootstrap', DeckSyncV2.bootstrapRequest()));
             if (enable && !bootstrap.consentEnabled) {
@@ -857,7 +895,7 @@ const DeckEditorSync = (() => {
             return editor.syncChange((state, decks) => {
                 guard(context.lease);
                 requireSync(context.key && state.selected === context.key && scope(state), 'consent_required');
-                return work(scope(state), decks);
+                return work(scope(state), decks, state);
             });
         }
 
@@ -946,19 +984,32 @@ const DeckEditorSync = (() => {
 
         return {
             overview,
+            status: () => checkedIdentity(account.status),
+            async signIn() {
+                // Freeze the old owner's journal before allowing the credential
+                // store to switch identities. A failed snapshot prohibits login.
+                await clearSelection();
+                return account.signIn();
+            },
             async signOut() {
-                // Invalidate the lease before draining the writer.
+                // Invalidate the lease immediately, and enqueue scope clearing
+                // before waiting for revocation network I/O.
                 const ending = account.signOut();
-                try { await ending; }
-                finally { await editor.syncChange(state => { state.selected = null; }); }
+                const results = await Promise.allSettled([ending, clearSelection()]);
+                for (const result of results) if (result.status === 'rejected') throw result.reason;
+                return results[0].value;
             },
             enroll: (localId, confirmed) => exclusive(async () => {
                 requireSync(confirmed === true && editor.syncSavedDecks.some(deck => deck.id === localId), 'confirmation_required');
                 const context = await bind(true);
-                await withScope(context, (space, decks) => {
+                await withScope(context, (space, decks, state) => {
                     const deck = decks.find(item => item.id === localId);
                     requireSync(deck, 'editor_changed');
-                    identify(deck, deck);
+                    // Explicit enrollment in another account/generation
+                    // gets a new incarnation; never reuse the other scope ID.
+                    const elsewhere = Object.values(state.scopes).some(other =>
+                        other !== space && !!other.entries[deck.syncId]);
+                    identify(deck, elsewhere && !space.entries[deck.syncId] ? null : deck);
                     const previous = space.entries[deck.syncId];
                     requireSync(!previous?.detached && !previous?.deleted, 'retired_identity');
                     requireSync(previous || !space.seen[deck.syncId], 'unlinked_remote');
@@ -1047,7 +1098,7 @@ const DeckEditorSync = (() => {
         };
     }
 
-    return { empty, capture, replaceLibrary, create, transport };
+    return { empty, capture, replaceLibrary, create, transport, selectedOwner };
 })();
 
 // SPDX-License-Identifier: GPL-3.0-only
@@ -1071,6 +1122,16 @@ const MiauAccount = (() => {
         };
     }
 
+    async function localOwner(storage) {
+        // Local ownership proof only: no OAuth refresh/network and never
+        // expose or serialize the credential in an editor snapshot.
+        try {
+            const saved = await storage.read();
+            return saved?.signedOut !== true && typeof saved?.owner === 'string' && saved.owner &&
+                typeof saved.refresh === 'string' && saved.refresh && typeof saved.clientId === 'string' &&
+                saved.clientId ? saved.owner : null;
+        } catch { return null; }
+    }
     function base64url(bytes) {
         return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
@@ -1350,7 +1411,7 @@ const MiauAccount = (() => {
             try { await action(); }
             catch (error) { message = messages[error.code] ?? 'Não foi possível concluir a ação. Seus decks locais estão disponíveis.'; }
             try {
-                const session = await account.status();
+                const session = await sync.status();
                 status.textContent = message || session?.email || 'Você pode usar seus decks sem entrar.';
                 login.hidden = !!session;
                 logout.hidden = !session;
@@ -1367,13 +1428,13 @@ const MiauAccount = (() => {
                 controls.removeAttribute('inert');
             }
         }
-        login.onclick = () => update(account.signIn);
+        login.onclick = () => update(sync.signIn);
         logout.onclick = () => update(sync.signOut);
         void update(async () => {});
     }
 
     return {
-        create, settings,
+        create, settings, localOwner,
         obsidianStorage,
     };
 })();
@@ -2621,7 +2682,12 @@ class MiauDecksView extends obsidian_1.ItemView {
         const deck = this.plugin.getActiveDeck();
         if (!deck || this.plugin.decks.length <= 1)
             return;
-        const linked = this.plugin.syncController?.overview().entries.find(entry => entry.id === deck.syncId && !entry.paused);
+        // A linked deletion may happen immediately after restart, before
+        // opening settings constructs the controller. Warn from the durable
+        // scope, rather than assuming the deck is private at that point.
+        const syncState = this.plugin.syncState;
+        const entry = syncState?.scopes?.[syncState.selected]?.entries?.[deck.syncId];
+        const linked = entry && !entry.paused && !entry.detached && !entry.deleted;
         const confirmed = window.confirm(linked
             ? `Excluir o deck “${deck.name}” neste dispositivo e na próxima sincronização?`
             : `Excluir o deck “${deck.name}”?`);
@@ -3878,11 +3944,24 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         this.syncState = state;
         this.syncSavedDecks = snapshot.decks;
     }
+    localSyncOwner() {
+        return MiauAccount.localOwner(MiauAccount.obsidianStorage(this.app.secretStorage));
+    }
     async persistDecks(activeId = this.activeDeckId) {
         this.activeDeckId = activeId ?? this.activeDeckId;
-        return this.queueEditorWrite(() => {
+        return this.queueEditorWrite(async () => {
             const state = this.syncState && structuredClone(this.syncState);
-            if (state && this.syncController) DeckEditorSync.capture(state, this.decks, this.syncSavedDecks);
+            if (state) {
+                // The persistent journal is active even before the settings
+                // panel constructs a controller. No network access is needed.
+                // Without matching durable local session ownership, freeze
+                // old scopes; edits remain private and require consent again.
+                if (state.selected != null) {
+                    const owner = await this.localSyncOwner();
+                    if (!owner || owner !== DeckEditorSync.selectedOwner(state)) state.selected = null;
+                }
+                DeckEditorSync.capture(state, this.decks, this.syncSavedDecks);
+            }
             return this.writeEditor(this.editorData(), state);
         });
     }

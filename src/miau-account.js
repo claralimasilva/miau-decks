@@ -31,6 +31,16 @@ const MiauAccount = (() => {
     }
 
 // @chromium end
+    async function localOwner(storage) {
+        // Local ownership proof only: no OAuth refresh/network and never
+        // expose or serialize the credential in an editor snapshot.
+        try {
+            const saved = await storage.read();
+            return saved?.signedOut !== true && typeof saved?.owner === 'string' && saved.owner &&
+                typeof saved.refresh === 'string' && saved.refresh && typeof saved.clientId === 'string' &&
+                saved.clientId ? saved.owner : null;
+        } catch { return null; }
+    }
     function base64url(bytes) {
         return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
@@ -310,7 +320,7 @@ const MiauAccount = (() => {
             try { await action(); }
             catch (error) { message = messages[error.code] ?? 'Não foi possível concluir a ação. Seus decks locais estão disponíveis.'; }
             try {
-                const session = await account.status();
+                const session = await sync.status();
                 status.textContent = message || session?.email || 'Você pode usar seus decks sem entrar.';
                 login.hidden = !!session;
                 logout.hidden = !session;
@@ -327,13 +337,13 @@ const MiauAccount = (() => {
                 controls.removeAttribute('inert');
             }
         }
-        login.onclick = () => update(account.signIn);
+        login.onclick = () => update(sync.signIn);
         logout.onclick = () => update(sync.signOut);
         void update(async () => {});
     }
 
     return {
-        create, settings,
+        create, settings, localOwner,
 // @obsidian begin
         obsidianStorage,
 // @obsidian end

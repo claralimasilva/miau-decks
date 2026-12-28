@@ -59,6 +59,19 @@ function portableData({ settings, decks, activeDeckId, priceQuotes, exchange }) 
   };
 }
 
+const BACKUP_PRINTING_FORMAT = 'miau-decks-backup-printings-v2';
+function portableBackupData(data) {
+  const value = portableData(data);
+  let extended = false;
+  const decks = value.decks.map(({ syncId, cards, ...deck }) => ({
+    ...deck, cards: cards.map(({ syncId, ...row }) => {
+      if (['oracleId', 'printingId', 'printingRef'].some(key => row[key] !== undefined)) extended = true;
+      return row;
+    }),
+  }));
+  return { ...value, decks, ...(extended ? { format: BACKUP_PRINTING_FORMAT } : {}) };
+}
+
 const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && !!value.trim();
 
@@ -98,7 +111,9 @@ function readBackup(text, { decksOnly = false } = {}) {
     throw Error('Backup acima de 8 MiB');
   }
   const data = JSON.parse(text);
-  if (!isRecord(data)) throw Error('Formato de backup inválido');
+  if (!isRecord(data) || (data.format !== undefined && data.format !== BACKUP_PRINTING_FORMAT)) {
+    throw Error('Formato de backup inválido ou incompatível');
+  }
   if (decksOnly && (!Array.isArray(data.decks) || Object.hasOwn(data, 'deck'))) {
     throw Error('Use um backup JSON com lista de decks.');
   }
@@ -201,13 +216,15 @@ async function mergeBackupDecks(local, incoming) {
 async function exportBackup(store) {
   await store.saveQueue;
   // Keep backups within the same byte budget as persisted compact JSON.
-  const file = new Blob([JSON.stringify(portableData({
+  const backup = portableBackupData({
     settings: store.settings,
     decks: store.decks,
     activeDeckId: store.activeDeckId,
     priceQuotes: store.priceQuotes,
     exchange: { quote: store.exchangeQuote, attemptedDay: store.exchangeAttemptDay },
-  }))], { type: 'application/json' });
+  });
+  if (backup.format) new Notice('Este backup inclui referências de impressão. Para restaurá-lo sem perda de dados, use uma versão do Miau Decks compatível com o formato de impressões v2.');
+  const file = new Blob([JSON.stringify(backup)], { type: 'application/json' });
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;

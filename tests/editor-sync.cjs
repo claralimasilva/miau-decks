@@ -44,7 +44,7 @@ function server() {
         consentEpoch: value.epoch, consentEnabled: value.enabled });
     const envelope = value => ({ schema: 2, generation, consentEpoch: value.epoch });
     const service = {
-        spaces, log, offline: false, loseReceipt: false, beforeCommit: null, deny: false, spoofCatalog: false,
+        spaces, log, offline: false, loseReceipt: false, beforeCommit: null, deny: false, spoofCatalog: false, revokeRefresh: false,
         async authorize(url, owner) {
             const { searchParams: query, pathname } = new URL(url);
             assert.equal(pathname, '/auth/v1/oauth/authorize');
@@ -81,7 +81,10 @@ function server() {
                     assert.equal(createHash('sha256').update(form.get('code_verifier')).digest('base64url'),
                         authentication.challenge);
                     subject = authentication.owner;
-                } else subject = form.get('refresh_token')?.slice(8);
+                } else {
+                    if (service.revokeRefresh) return json({}, 401);
+                    subject = form.get('refresh_token')?.slice(8);
+                }
                 assert.ok(['alice', 'bob'].includes(subject));
                 const token = randomUUID();
                 issued.set(token, subject);
@@ -172,10 +175,7 @@ function host(kind, directory, service) {
     const viewRoot = document.querySelector('#root');
     const localStorage = new Map();
     const secrets = new Map([['myp-token', 'synthetic_myp']]);
-    const storage = key => ({
-        read: async () => secrets.get(key),
-        write: async value => { if (value === null) secrets.delete(key); else secrets.set(key, value); },
-    });
+    const confirmations = [];
     const file = path.join(directory, kind + '.json');
     const disk = async () => {
         try { return JSON.parse(await fs.readFile(file, 'utf8')); }
@@ -198,7 +198,7 @@ function host(kind, directory, service) {
         },
     };
     window.localStorage = { getItem: key => localStorage.get(key) ?? null, setItem: (key, value) => localStorage.set(key, value) };
-    window.confirm = () => true;
+    window.confirm = message => { confirmations.push(message); return true; };
     const chrome = { storage: {
         local: { get: async key => ({ [key]: await disk() }), set: async data => { const snapshot = data['miau-decks-data']; checkWrite(snapshot); await write(snapshot); } },
         session: { get: key => ({ [key]: secrets.get(key) }), set: data => { for (const [key, value] of Object.entries(data)) secrets.set(key, value); },
@@ -208,7 +208,8 @@ function host(kind, directory, service) {
         constructor() {
             this.manifest = { dir: directory, id: 'miau-decks' };
             this.app = { vault: { adapter },
-                secretStorage: { getSecret: name => secrets.get(name) } };
+                secretStorage: { getSecret: name => secrets.get(name),
+                    setSecret: (name, value) => secrets.set(name, value) } };
         }
         loadData() { return disk(); }
         saveData(data) { return write(data); }
@@ -228,7 +229,7 @@ function host(kind, directory, service) {
     const bundle = browser ? readBrowser() : readFileSync(path.join(root, 'main.js'), 'utf8');
     const prefix = browser ? bundle.slice(0, bundle.lastIndexOf('window.addEventListener')) : bundle;
     const instrumentation = 'return { MiauDecksPlugin, MiauDecksView, MiauAccount, DeckEditorSync, artPreference' +
-        (browser ? ', BrowserDecksView, mergeBackupDecks, readBackup, portableData' : '') + ' };';
+        (browser ? ', BrowserDecksView, mergeBackupDecks, readBackup, portableData, portableBackupData' : '') + ' };';
     // Execute the official distribution JS. The browser bootstrap is omitted
     // so OAuth and host globals can be supplied only inside this fixture.
     const source = browser ? prefix.replace('(() => {', 'return (() => {') : prefix;
@@ -236,14 +237,9 @@ function host(kind, directory, service) {
         source + '\n' + instrumentation + (browser ? '\n})();' : ''))(
         lookup, exports, window, document, window.HTMLElement, chrome, service.request,
     );
-    async function open(owner = 'alice') {
+    async function open(owner = 'alice', connectImmediately = true) {
         const editor = new runtime.MiauDecksPlugin();
         await editor.loadSettings();
-        const options = { issuer, clientId, redirect, publishableKey, request: service.request,
-            launch: url => service.authorize(url, owner),
-            storage: browser ? runtime.MiauAccount.chromiumStorage(chrome.storage.session) : storage('oauth') };
-        const account = runtime.MiauAccount.create(options);
-        const sync = editor.enableDeckSync(account, runtime.DeckEditorSync.transport(options));
         const View = browser ? runtime.BrowserDecksView : runtime.MiauDecksView;
         const view = new View({ root: viewRoot, app: editor.app }, editor);
         view.deck = editor.getActiveDeck().cards;
@@ -251,9 +247,19 @@ function host(kind, directory, service) {
         // below use the actual editor's save/import/delete operations.
         view.render = () => {};
         view.enrichCurrent = async () => {};
-        return { view, editor, account, sync };
+        const opened = { view, editor, connect() {
+            if (opened.sync) return opened;
+            const options = { issuer, clientId, redirect, publishableKey, request: service.request,
+                launch: url => service.authorize(url, owner),
+                storage: browser ? runtime.MiauAccount.chromiumStorage(chrome.storage.session) :
+                    runtime.MiauAccount.obsidianStorage(editor.app.secretStorage) };
+            opened.account = runtime.MiauAccount.create(options);
+            opened.sync = editor.enableDeckSync(opened.account, runtime.DeckEditorSync.transport(options));
+            return opened;
+        } };
+        return connectImmediately ? opened.connect() : opened;
     }
-    return { open, disk, write, runtime, interruptWrite: () => { failWrite = true; } };
+    return { open, disk, write, runtime, confirmations, interruptWrite: () => { failWrite = true; } };
 }
 
 execFileSync(process.execPath, [path.join(root, 'extension/build.cjs')]);
@@ -291,9 +297,13 @@ test('Obsidian and MV3 editor saves round-trip v2 with durable consent, OAuth, C
     assert.equal(saved.decks[0].cards[1].preferredArt.printingId, art);
 
     service.offline = true;
-    left = await obsidian.open();
+    left = await obsidian.open('alice', false);
+    assert.equal(left.editor.syncController, undefined, 'settings not opened');
     left.view.deck[1].note = 'Editado offline após reabrir';
     await left.view.saveRow(left.view.deck[1]);
+    const offlineSnapshot = await obsidian.disk();
+    assert.equal(offlineSnapshot.editorSync.scopes[offlineSnapshot.editorSync.selected].entries[id].draft.cards[1].note, 'Editado offline após reabrir');
+    left.connect();
     await assert.rejects(left.sync.sync(), { code: 'offline' });
     assert.equal((await obsidian.disk()).decks[0].cards[1].syncId, rowId);
 
@@ -426,4 +436,115 @@ test('switching accounts while a commit is in flight fences the receipt and free
     await connected.sync.sync();
     assert.equal(service.spaces.get('alice').decks.get(id).deck.rows[1].note, 'Nota local');
     assert.equal((await persistence.disk()).decks[0].cards[1].note, 'Edição da conta B');
+});
+
+
+test('both editor starts capture edits before settings and freeze revoked owner drafts before new login', async t => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'decks-editor-start-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    for (const kind of ['browser', 'obsidian']) {
+        const service = server(), persistence = host(kind, dir, service);
+        const initial = fixtures();
+        initial.decks[1].cards = [{ name: 'Reserva local', count: 1, board: 'Main' }];
+        await persistence.write(initial);
+        let opened = await persistence.open();
+        await opened.sync.signIn();
+        await opened.sync.enroll('main', true);
+        await opened.sync.sync();
+        let saved = await persistence.disk();
+        const key = saved.editorSync.selected, id = saved.decks[0].syncId;
+        const commits = service.log.length;
+        opened = await persistence.open('alice', false);
+        assert.equal(opened.editor.syncController, undefined);
+        opened.view.deck[1].note = 'Antes dos ajustes';
+        await opened.view.saveRow(opened.view.deck[1]);
+        saved = await persistence.disk();
+        assert.equal(service.log.length, commits, 'capture never uses RPC');
+        assert.equal(saved.editorSync.scopes[key].entries[id].draft.cards[1].note, 'Antes dos ajustes');
+        assert.equal(saved.editorSync.scopes[key].entries[id].dirty, true);
+        // The real account storage still holds Alice; a refresh rejection
+        // clears it. A new user's edit before the first sync must stay private.
+        service.revokeRefresh = true;
+        opened = await persistence.open('bob');
+        await assert.rejects(opened.sync.status(), { code: 'oauth_rejected' });
+        assert.equal((await persistence.disk()).editorSync.selected, null);
+        const frozen = clone((await persistence.disk()).editorSync.scopes[key]);
+        service.revokeRefresh = false;
+        await opened.sync.signIn();
+        opened.view.deck[1].note = 'Privado de Bob';
+        await opened.view.saveRow(opened.view.deck[1]);
+        saved = await persistence.disk();
+        assert.equal(saved.editorSync.selected, null);
+        assert.deepEqual(saved.editorSync.scopes[key], frozen);
+        assert.equal(saved.decks[0].syncId, undefined, 'unconsented local edits retire the account identity');
+        assert.ok(saved.decks[0].cards.every(row => row.syncId === undefined));
+        await opened.sync.sync();
+        assert.ok(!service.log.some(call => call.owner === 'bob' && call.method.endsWith('_commit')));
+        await opened.sync.signOut();
+        opened = await persistence.open();
+        await opened.sync.signIn();
+        await opened.sync.sync();
+        assert.equal(service.spaces.get('alice').decks.get(id).deck.rows[1].note, 'Antes dos ajustes');
+        assert.equal((await persistence.disk()).decks[0].cards[1].note, 'Privado de Bob');
+        opened.view.deck[1].owned = 2;
+        await opened.view.saveRow(opened.view.deck[1]);
+        await opened.sync.sync();
+        assert.equal(service.spaces.get('alice').decks.get(id).deck.rows[1].note, 'Antes dos ajustes');
+        assert.equal(service.spaces.get('alice').decks.get(id).deck.rows[1].owned, 1);
+
+        // Deleting a still-linked deck before the settings are opened warns
+        // of the future remote deletion and persists the tombstone offline.
+        await opened.sync.enroll('private', true);
+        await opened.sync.sync();
+        await opened.view.switchDeck('private');
+        saved = await persistence.disk();
+        const privateId = saved.decks.find(deck => deck.id === 'private').syncId;
+        opened = await persistence.open('alice', false);
+        await opened.view.deleteDeck();
+        saved = await persistence.disk();
+        assert.match(persistence.confirmations.at(-1), /próxima sincronização/);
+        assert.equal(saved.editorSync.scopes[key].entries[privateId].deleted, true);
+        assert.equal(saved.editorSync.scopes[key].entries[privateId].draft, null);
+    }
+});
+
+
+test('portable export omits sync identity and local keys, versions extended printings without truncation', async t => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'decks-portable-v2-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const service = server(), persistence = host('browser', dir, service);
+    const input = fixtures();
+    await persistence.write(input);
+    const opened = await persistence.open();
+    await opened.sync.signIn();
+    await opened.sync.enroll('main', true);
+    const linked = await persistence.disk();
+    const { portableData, portableBackupData, readBackup, mergeBackupDecks } = persistence.runtime;
+    linked.settings = { ...linked.settings, mypSecret: 'synthetic_myp', reefSecret: 'synthetic_reef' };
+    const extended = portableBackupData(linked);
+    assert.equal(extended.format, 'miau-decks-backup-printings-v2');
+    assert.doesNotMatch(JSON.stringify(extended), /syncId|editorSync|synthetic_myp|synthetic_reef|refresh:/);
+    const restored = readBackup(JSON.stringify(extended));
+    assert.deepEqual(restored.decks[0].cards, input.decks[0].cards);
+    assert.throws(()=>readBackup(JSON.stringify({...extended,format:'unknown'})), /incompatível/);
+    const legacyInput = clone(linked);
+    for (const row of legacyInput.decks[0].cards) for (const key of ['oracleId','printingId','printingRef']) delete row[key];
+    const legacy = portableBackupData(legacyInput);
+    assert.equal(legacy.format, undefined);
+    // Exact 0.3.27 field allowlists: no invisible account identifiers or
+    // unsupported print references when the legacy format is representable.
+    for (const deck of legacy.decks) {
+        assert.ok(Object.keys(deck).every(key=>['id','name','cards'].includes(key)));
+        for (const row of deck.cards) assert.ok(Object.keys(row).every(key=>
+            ['name','count','board','owned','note','functions','preferredArt'].includes(key)));
+    }
+    assert.deepEqual(readBackup(JSON.stringify(legacy)).decks, legacy.decks);
+    const external = clone(extended);
+    external.decks[0].name = 'Versão externa';
+    const added = await mergeBackupDecks(portableData(linked), readBackup(JSON.stringify(external), { decksOnly: true }));
+    assert.deepEqual(added.data.decks[0], linked.decks[0]);
+    const imported = added.data.decks.find(deck=>deck.name.endsWith('(cópia do backup)'));
+    assert.equal(imported.syncId, undefined);
+    assert.deepEqual(imported.cards, input.decks[0].cards);
+    assert.doesNotMatch(JSON.stringify(added.data.settings), /synthetic_myp|synthetic_reef/);
 });
