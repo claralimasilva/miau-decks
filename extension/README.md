@@ -1,12 +1,16 @@
-# Miau Decks 0.3.24 para Chrome e Brave
+# Miau Decks 0.3.25 para Chrome e Brave
 
 **Desenvolvido por Clara Cavalcante**
 
 Extensão estável Manifest V3 do Miau Decks. A versão de distribuição se identifica como **Miau Decks**. O botão da extensão abre o gerenciador em uma aba própria. Ao clicar de novo, a aba aberta volta ao primeiro plano. Se a aba for duplicada manualmente, apenas a primeira pode editar os decks.
 
+## Novidades da versão 0.3.25
+
+A seção **Em avaliação** recebe rótulos e ações em português. Os backups continuam compatíveis.
+
 ## Novidades da versão 0.3.24
 
-Considering guarda cartas em avaliação sem somá-las ao deck ativo. Use busca avulsa, melhorias ou cartas similares para adicionar. Mova para o deck com confirmação ou remova. TXT e JSON preservam a lista; Conta Miau continua desativada.
+A seção Em avaliação guarda cartas sem somá-las ao deck ativo. Use busca avulsa, melhorias ou cartas similares para adicionar. Mova para o deck com confirmação ou remova. TXT e JSON preservam a lista; Conta Miau continua desativada.
 
 ## Novidades da versão 0.3.23
 
@@ -51,7 +55,7 @@ Cofre, comandos, janela destacável, seletor de segredos, temas instalados e fon
 
 No primeiro uso, o aviso de privacidade exige aceite antes de ler decks ou chaves e iniciar consultas. Se você recusar, o gerenciador não será aberto; é possível rever o aviso. A [política de privacidade](PRIVACY.md) também fica no pacote em `privacy.html` e está acessível em Ajustes.
 
-O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). A versão 0.3.24 deve atualizar o mesmo item da [Chrome Web Store](https://chromewebstore.google.com/detail/cnbinjamhphejlildolmjigcnnhbogok), ID `cnbinjamhphejlildolmjigcnnhbogok`, sem criar outra listagem. Mantenha a visibilidade vigente até decisão expressa da proprietária. A versão estável só estará disponível na loja após validação e publicação; confira a versão publicada e a URL pública da política antes de enviar o pacote.
+O build remove a pasta `extension/dist` anterior e gera somente os arquivos listados no script. Para a loja, o ZIP deve conter o conteúdo dessa pasta, com `manifest.json` na raiz, nunca dependências de teste ou o repositório inteiro. O ícone Arcano aprovado por Clara Cavalcante é distribuído em quatro PNGs transparentes (16, 32, 48 e 128 px), copiados sem reprocessamento. Contato público de suporte: [contamiauapps@gmail.com](mailto:contamiauapps@gmail.com). A versão 0.3.25 deve atualizar o mesmo item da [Chrome Web Store](https://chromewebstore.google.com/detail/cnbinjamhphejlildolmjigcnnhbogok), ID `cnbinjamhphejlildolmjigcnnhbogok`, sem criar outra listagem. Mantenha a visibilidade vigente até decisão expressa da proprietária. A versão estável só estará disponível na loja após validação e publicação; confira a versão publicada e a URL pública da política antes de enviar o pacote.
 
 ## Validação e licença
 
@@ -75,6 +79,6 @@ Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao dec
 
 Na extensão, **Exportar backup** e **Importar backup** em Ajustes abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander, Sideboard e Considering); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
 
-### Considering
+### Em avaliação
 
-Cada deck tem uma seção **Considering** para avaliar cartas sem incluí-las no total de cartas, funções, curva de mana ou coleção do deck ativo. Em cartas avulsas, similares e melhorias, use **Adicionar a Considering**; na ficha da candidata, use **Mover para o deck**. A inclusão real mantém as verificações de comandante, identidade de cor, duplicidade e confirmação de troca se o deck estiver cheio. Anotações, propriedade e arte da candidata são preservadas. A seção é salva localmente e incluída nos backups compatíveis (TXT lista somente nomes e quantidades; JSON mantém metadados). Nenhuma sincronização de Conta Miau foi ativada.
+Cada deck tem uma seção **Em avaliação** para avaliar cartas sem incluí-las no total de cartas, funções, curva de mana ou coleção do deck ativo. Em cartas avulsas, similares e melhorias, use **Guardar para avaliar**; na ficha da candidata, use **Mover para o deck**. A inclusão real mantém as verificações de comandante, identidade de cor, duplicidade e confirmação de troca se o deck estiver cheio. Anotações, propriedade e arte da candidata são preservadas. A seção é salva localmente e incluída nos backups compatíveis (TXT lista somente nomes e quantidades; JSON mantém metadados). Para compatibilidade, o cabeçalho TXT e a categoria JSON continuam com o nome técnico `Considering`; a interface exibe Em avaliação. Nenhuma sincronização de Conta Miau foi ativada.
