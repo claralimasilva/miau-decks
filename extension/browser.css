@@ -74,3 +74,28 @@ a { color: var(--interactive-accent); }
 .browser-modal-explicit-dismissal > .browser-modal-close:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 
 .browser-menu:popover-open{display:grid;gap:4px;}.browser-menu button{text-align:left;white-space:normal;}
+
+/* Extension-only layout: collapsing the detail pane leaves the actual list
+   and its existing card nodes in place at every viewport size. */
+.browser-decks-layout-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0;}
+.browser-decks-layout-controls>button{min-height:32px;}
+.browser-decks-layout-controls>.browser-decks-zoom-minus,
+.browser-decks-layout-controls>.browser-decks-zoom-plus{min-width:32px;padding-inline:6px;font-weight:600;}
+.browser-decks-zoom-value{min-width:3.5em;text-align:center;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+.browser-decks-layout-controls>button:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:2px;}
+.miau-decks-view .miau-decks-main.browser-decks-detail-closed{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);}
+.miau-decks-view .miau-decks-main.browser-decks-detail-closed>.miau-decks-detail,
+.miau-decks-view .miau-decks-main.browser-decks-detail-closed>.miau-decks-splitter{display:none;}
+/* The density still controls the exposed title strip; zoom scales the
+   artwork column, with the same internal two-axis scrolling as before. */
+.miau-decks-view .miau-decks-list[data-presentation=pile]{
+  --miau-pile-width:calc(clamp(var(--miau-pile-min),calc((100cqi - 8px - (var(--miau-pile-columns,1) - 1) * var(--miau-pile-gap)) / var(--miau-pile-columns,1)),var(--miau-pile-max)) * var(--browser-decks-card-zoom,1));
+}
+.miau-decks-view .miau-decks-list[data-presentation=grid] .miau-decks-card-grid:not(.miau-decks-token-grid){
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(134px * var(--browser-decks-card-zoom,1))),1fr));
+}
+@media(max-width:750px){
+  .miau-decks-view .miau-decks-list[data-presentation=grid] .miau-decks-card-grid:not(.miau-decks-token-grid){
+    grid-template-columns:repeat(auto-fill,minmax(min(100%,calc(110px * var(--browser-decks-card-zoom,1))),1fr));
+  }
+}

@@ -18,9 +18,19 @@ function unitEnvironment(fetch, extras = {}) {
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible, MiauDecksView, loadBrowserSecrets, saveBrowserSecrets, catalogMatch};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible, MiauDecksView, loadBrowserSecrets, saveBrowserSecrets, catalogMatch, readBrowserDeckLayout};\n})();', context);
   return context.api;
 }
+
+test('browser layout defaults safely and accepts only bounded zoom steps', () => {
+  const { readBrowserDeckLayout } = unitEnvironment(async()=>{throw Error('unexpected network');});
+  const read = text => JSON.parse(JSON.stringify(readBrowserDeckLayout({ getItem: () => text })));
+  assert.deepEqual(read(null), { detailsOpen: true, zoom: 100 });
+  assert.deepEqual(read('{'), { detailsOpen: true, zoom: 100 });
+  assert.deepEqual(read('{"detailsOpen":false,"zoom":150}'), { detailsOpen: false, zoom: 150 });
+  assert.deepEqual(read('{"detailsOpen":0,"zoom":999}'), { detailsOpen: true, zoom: 100 });
+  assert.deepEqual(read('{"detailsOpen":false,"zoom":"125"}'), { detailsOpen: false, zoom: 100 });
+});
 
 test('TXT roundtrip, strict attached file and eligible modal double-faced commander', async () => {
     const api=unitEnvironment(async()=>{throw Error('unexpected network');});
@@ -1041,6 +1051,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await duplicate.close();
 
     await click('Pilha');
+    await page.getByRole('button',{name:'Fechar detalhes',exact:true}).click();
+    await page.getByRole('button',{name:'Aumentar cartas',exact:true}).click();
     await page.close();
     const reopened = context.waitForEvent('page');
     await worker.evaluate(() => openDecks());
@@ -1048,6 +1060,10 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText(/1\/4 na coleção/).waitFor();
     assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
+    assert.equal(await page.locator('.miau-decks-detail').isVisible(),false,'closed inspector persists across tabs');
+    assert.equal(await page.locator('.browser-decks-zoom-value').textContent(),'125%','zoom persists across tabs');
+    await page.getByRole('button',{name:'Abrir detalhes',exact:true}).click();
+    await page.getByRole('button',{name:'Diminuir cartas',exact:true}).click();
     await click('Grade');
     const beforeUpdate=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await context.close();
@@ -1346,12 +1362,63 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await second.press('Space');
     await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    // Closing the inspector expands the *real* pile/list, and zoom is CSS-only.
+    const layoutControls=page.getByRole('group',{name:'Área e zoom das cartas'});
+    const layoutList=page.locator('.miau-decks-list');
+    const layoutMain=page.locator('.miau-decks-main');
+    const layoutZoom=layoutControls.locator('.browser-decks-zoom-value');
+    const bigger=layoutControls.getByRole('button',{name:'Aumentar cartas',exact:true});
+    const smaller=layoutControls.getByRole('button',{name:'Diminuir cartas',exact:true});
+    const beforeLayout=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const widthOpen=await layoutList.evaluate(el=>el.clientWidth);
+    await first.evaluate(el=>{el.dataset.layoutFixture='same-card';});
+    await layoutControls.getByRole('button',{name:'Fechar detalhes',exact:true}).click();
+    assert.equal(await pileDetail.isVisible(),false);
+    assert.equal(await page.locator('.miau-decks-splitter').isVisible(),false);
+    assert.equal(await layoutControls.getByRole('button',{name:'Abrir detalhes',exact:true}).getAttribute('aria-expanded'),'false');
+    const closedWidth=await layoutList.evaluate(el=>el.clientWidth);
+    assert.ok(closedWidth>widthOpen,'pile gains the former inspector width');
+    assert.ok(Math.abs(closedWidth-await layoutMain.evaluate(el=>el.clientWidth))<20,'list spans full available main width');
+    const normalWidth=await first.evaluate(el=>el.offsetWidth);
+    await bigger.click();
+    assert.equal(await layoutZoom.textContent(),'125%');
+    assert.ok(await first.evaluate(el=>el.offsetWidth)>normalWidth,'zoom grows actual pile artwork');
+    assert.equal(await first.getAttribute('data-layout-fixture'),'same-card','zoom does not reconstruct tiles');
+    await smaller.click();
+    assert.equal(await layoutZoom.textContent(),'100%');
+    assert.equal(await first.evaluate(el=>el.offsetWidth),normalWidth);
+    await smaller.click();
+    assert.equal(await layoutZoom.textContent(),'75%');
+    assert.equal(await smaller.isDisabled(),true);
+    assert.ok(await first.evaluate(el=>el.offsetWidth)<normalWidth);
+    for(let i=0;i<5;i++)await bigger.click();
+    assert.equal(await layoutZoom.textContent(),'200%');
+    assert.equal(await bigger.isDisabled(),true);
+    for(let i=0;i<4;i++)await smaller.click();
+    assert.equal(await layoutZoom.textContent(),'100%');
+    assert.equal(await first.getAttribute('data-layout-fixture'),'same-card');
+    const previousLayoutViewport=page.viewportSize();
+    await page.setViewportSize({width:650,height:800});
+    assert.equal(await pileDetail.isVisible(),false);
+    assert.ok(Math.abs(await layoutList.evaluate(el=>el.clientHeight)-await layoutMain.evaluate(el=>el.clientHeight))<20,'collapsed mobile pane has no empty second row');
+    if(previousLayoutViewport)await page.setViewportSize(previousLayoutViewport);
+    await second.press('Enter');
+    await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
+    assert.equal(await layoutControls.getByRole('button',{name:'Fechar detalhes',exact:true}).getAttribute('aria-expanded'),'true');
+    assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeLayout,'visual preferences never change deck data');
     const pilePreview=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
     assert.equal(await pilePreview.count(),0);
     await pileDetail.getByRole('button',{name:'Ampliar Pilha B',exact:true}).click();
     await pilePreview.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     await pilePreview.getByRole('button',{name:'Fechar visualização',exact:true}).click();
     await click('Grade');assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),6);
+    const gridCard=page.locator('.miau-decks-card-grid>.miau-decks-card-tile[aria-label="Pilha A"]');
+    const gridWidth=await gridCard.evaluate(el=>el.offsetWidth);
+    await bigger.click();
+    assert.ok(await gridCard.evaluate(el=>el.offsetWidth)>=gridWidth,'grid zoom never shrinks artwork');
+    await smaller.click();
+    assert.equal(await gridCard.evaluate(el=>el.offsetWidth),gridWidth);
     await assertReadOnlyTokens();
     assert.deepEqual(requests,['fixture-session-token']);
     const beforeBulk=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);

@@ -248,13 +248,123 @@ function headerMenu(button,items){
     menu.showAtMouseEvent({target:button,clientX:bounds.left,clientY:bounds.bottom});
   };
 }
+// Local visual preferences belong only to the browser profile, not decks,
+// backup payloads, or the shared Obsidian view.
+const BROWSER_LAYOUT_KEY = 'miau-decks-browser-layout-v1';
+const BROWSER_CARD_ZOOMS = [75, 100, 125, 150, 175, 200];
+function readBrowserDeckLayout(storage) {
+  try {
+    const value = JSON.parse(storage.getItem(BROWSER_LAYOUT_KEY));
+    return {
+      detailsOpen: value?.detailsOpen !== false,
+      zoom: BROWSER_CARD_ZOOMS.includes(value?.zoom) ? value.zoom : 100,
+    };
+  } catch (_) { return { detailsOpen: true, zoom: 100 }; }
+}
+
 class BrowserDecksView extends MiauDecksView {
+  constructor(leaf, plugin) {
+    super(leaf, plugin);
+    this.browserLayout = readBrowserDeckLayout(window.localStorage);
+    this.browserDetailScroll = 0;
+  }
   render(options) {
+    const oldList = this.contentEl.querySelector('.miau-decks-list');
+    const scroll = oldList && options?.preserveScroll !== false
+      ? [oldList.scrollLeft, oldList.scrollTop] : null;
     super.render(options);
     const toolbar = this.contentEl.querySelector('.miau-decks-toolbar');
+    const layout = toolbar.createDiv({ cls: 'browser-decks-layout-controls', attr: { role: 'group', 'aria-label': 'Área e zoom das cartas' } });
+    const presentation = toolbar.querySelector('.miau-decks-list-presentation');
+    if (presentation) toolbar.insertBefore(layout, presentation.nextSibling);
+    const details = layout.createEl('button', {
+      cls: 'browser-decks-details-toggle', attr: { type: 'button', 'aria-controls': 'browser-decks-detail' },
+    });
+    details.onclick = () => this.setBrowserDetailsOpen(!this.browserLayout.detailsOpen);
+    const minus = layout.createEl('button', {
+      cls: 'browser-decks-zoom-minus', text: '−', attr: { type: 'button', title: 'Diminuir cartas', 'aria-label': 'Diminuir cartas' },
+    });
+    minus.onclick = () => this.adjustBrowserZoom(-1);
+    layout.createSpan({ cls: 'browser-decks-zoom-value', attr: { 'aria-live': 'polite', 'aria-label': 'Zoom das cartas' } });
+    const plus = layout.createEl('button', {
+      cls: 'browser-decks-zoom-plus', text: '+', attr: { type: 'button', title: 'Aumentar cartas', 'aria-label': 'Aumentar cartas' },
+    });
+    plus.onclick = () => this.adjustBrowserZoom(1);
+    this.applyBrowserLayout(false);
+    if (scroll) {
+      const list = this.contentEl.querySelector('.miau-decks-list');
+      list.scrollLeft = scroll[0]; list.scrollTop = scroll[1];
+    }
     const settings = toolbar.createEl('button', { cls: 'miau-decks-settings-button', attr: { type: 'button', title: 'Ajustes', 'aria-label': 'Ajustes' } });
     drawIcon(settings, 'settings');
     settings.onclick = () => new BrowserSettings(this).open();
+  }
+  saveBrowserLayout() {
+    try { window.localStorage.setItem(BROWSER_LAYOUT_KEY, JSON.stringify(this.browserLayout)); }
+    catch (_) { /* The current layout remains usable if preferences cannot be persisted. */ }
+  }
+  setBrowserDetailsOpen(open) {
+    if (open === this.browserLayout.detailsOpen) return;
+    const detail = this.contentEl.querySelector('.miau-decks-detail');
+    if (!open && detail) this.browserDetailScroll = detail.scrollTop;
+    this.browserLayout.detailsOpen = open;
+    this.saveBrowserLayout();
+    this.applyBrowserLayout();
+    if (open && detail) detail.scrollTop = this.browserDetailScroll;
+  }
+  adjustBrowserZoom(direction) {
+    const index = BROWSER_CARD_ZOOMS.indexOf(this.browserLayout.zoom);
+    const next = BROWSER_CARD_ZOOMS[index + direction];
+    if (next === undefined) return;
+    this.browserLayout.zoom = next;
+    this.saveBrowserLayout();
+    this.applyBrowserLayout();
+    const control = this.contentEl.querySelector(direction > 0 ? '.browser-decks-zoom-plus' : '.browser-decks-zoom-minus');
+    // Keep keyboard users in the zoom group when reaching a disabled end.
+    if (control?.disabled) this.contentEl.querySelector(direction > 0 ? '.browser-decks-zoom-minus' : '.browser-decks-zoom-plus')?.focus();
+  }
+  applyBrowserLayout(preserveAnchor = true) {
+    const main = this.contentEl.querySelector('.miau-decks-main');
+    const list = main?.querySelector('.miau-decks-list');
+    const detail = main?.querySelector('.miau-decks-detail');
+    const splitter = main?.querySelector('.miau-decks-splitter');
+    if (!main || !list || !detail || !splitter) return;
+    const bounds = list.getBoundingClientRect();
+    const anchor = preserveAnchor ? Array.from(list.querySelectorAll('.miau-decks-card-tile')).find(tile => {
+      const rect = tile.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right;
+    }) : null;
+    const relative = anchor?.getBoundingClientRect();
+    const { detailsOpen, zoom } = this.browserLayout;
+    detail.id = 'browser-decks-detail';
+    detail.hidden = !detailsOpen;
+    splitter.hidden = !detailsOpen;
+    main.classList.toggle('browser-decks-detail-closed', !detailsOpen);
+    main.style.setProperty('--browser-decks-card-zoom', String(zoom / 100));
+    // Only geometry changes: no card nodes, art requests or selections reset.
+    if (anchor && relative) {
+      const rect = anchor.getBoundingClientRect(), now = list.getBoundingClientRect();
+      list.scrollTop += rect.top - now.top - (relative.top - bounds.top);
+      if (this.listPresentation.mode === 'pile') list.scrollLeft += rect.left - now.left - (relative.left - bounds.left);
+    }
+    const toggle = this.contentEl.querySelector('.browser-decks-details-toggle');
+    if (toggle) {
+      toggle.textContent = detailsOpen ? 'Fechar detalhes' : 'Abrir detalhes';
+      toggle.title = toggle.textContent;
+      toggle.setAttribute('aria-expanded', String(detailsOpen));
+    }
+    const minus = this.contentEl.querySelector('.browser-decks-zoom-minus');
+    const plus = this.contentEl.querySelector('.browser-decks-zoom-plus');
+    const value = this.contentEl.querySelector('.browser-decks-zoom-value');
+    if (minus) minus.disabled = zoom === BROWSER_CARD_ZOOMS[0];
+    if (plus) plus.disabled = zoom === BROWSER_CARD_ZOOMS[BROWSER_CARD_ZOOMS.length - 1];
+    if (value) value.textContent = zoom + '%';
+  }
+  showDetail(card, row) {
+    // Shared selection validates the exact row and its async result first.
+    // Reopening here cannot replay a stale or bulk-selection click.
+    this.setBrowserDetailsOpen(true);
+    super.showDetail(card, row);
   }
 }
 
