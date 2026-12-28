@@ -180,7 +180,52 @@ async function testPilePresentation(plugin,view,doc,helpers){
     assert.deepEqual(Array.from(doc.querySelectorAll('.miau-decks-section-title')).map(x=>x.textContent).sort(),categories.sort());
     const sections=Array.from(doc.querySelectorAll('.miau-decks-section'));
     assert.equal(new Set(sections.map(section=>section.dataset.category)).size,sections.length);
-    assert.ok(sections.every(section=>section.querySelectorAll('.miau-decks-card-pile').length===1));
+    const regularSections=sections.filter(section=>section.dataset.category!=='Tokens');
+    const tokenSections=sections.filter(section=>section.dataset.category==='Tokens');
+    assert.equal(tokenSections.length,1,'read-only tokens are one independent section');
+    assert.ok(regularSections.length>0);
+    assert.ok(regularSections.every(section=>section.querySelectorAll('.miau-decks-card-pile').length===1));
+    assert.equal(tokenSections[0].querySelectorAll('.miau-decks-card-pile').length,0);
+    assert.equal(tokenSections[0].querySelectorAll('.miau-decks-token-grid').length,1);
+    assert.equal(tokenSections[0].querySelectorAll('.miau-decks-card-tile').length,0);
+    // A proven token relation renders a separate read-only tile and popup even
+    // in pile mode. Restore all fixture metadata afterwards; no catalog calls.
+    const producer=view.deck.find(r=>['Commander','Main'].includes(r.board||'Main')&&view.cache.has(r.name.toLowerCase()));
+    assert.ok(producer);
+    const producerKey=producer.name.toLowerCase(),beforeProducer=view.cache.get(producerKey),beforeTokenMetadata=view.tokenMetadata;
+    const cacheKey='miau-decks-token-catalog-v1',beforeStored=mem.get(cacheKey);
+    const tokenId='00000000-0000-0000-0000-000000000083';
+    const tokenImage='https://cards.scryfall.io/small/front/a/b/'+tokenId+'.jpg';
+    const fixtureProducer={...beforeProducer,id:'00000000-0000-0000-0000-000000000081',oracle_id:'00000000-0000-0000-0000-000000000082',
+        all_parts:[{id:tokenId,component:'token',name:'Gato sintético',type_line:'Token Creature — Cat'}]};
+    delete fixtureProducer.miauTokenParts;
+    try{
+        view.tokenMetadata={sources:new Map(beforeTokenMetadata.sources),cards:new Map(beforeTokenMetadata.cards)};
+        view.cache.set(producerKey,fixtureProducer);
+        view.tokenMetadata.cards.set(tokenId,{object:'card',id:tokenId,name:'Gato sintético',type_line:'Token Creature — Cat',oracle_text:'Ficha sintética.',image_uris:{small:tokenImage,normal:tokenImage},card_faces:[]});
+        view.refreshListPresentation();
+        const section=doc.querySelector('[data-category="Tokens"]');
+        const tokenTile=section.querySelector('.miau-decks-token-tile');
+        assert.ok(tokenTile);assert.equal(section.querySelectorAll('.miau-decks-token-tile').length,1);
+        assert.match(tokenTile.textContent,/Gato sintético/);assert.ok(tokenTile.textContent.includes(producer.name));
+        assert.equal(tokenTile.querySelector('img').getAttribute('src'),tokenImage);
+        assert.equal(section.querySelectorAll('.miau-decks-card-pile,.miau-decks-card-tile,.miau-decks-bulk-mark').length,0);
+        assert.equal(doc.querySelectorAll('.miau-decks-stack-card').length,gridCount);
+        tokenTile.onclick();
+        const modal=view.tokenModal;
+        assert.ok(modal);assert.equal(modal.contentEl.querySelector('h2').textContent,'Gato sintético');
+        assert.ok(modal.contentEl.textContent.includes(producer.name));
+        assert.equal(modal.contentEl.querySelectorAll('.miau-decks-actions,.miau-decks-prices').length,0);
+        modal.close();
+        assert.equal(view.tokenModal,null);
+        assert.equal(JSON.stringify(plugin.decks),rows);assert.equal(JSON.stringify(plugin.priceQuotes),quotes);
+        assert.equal(window.requests.length,requests);
+    }finally{
+        if(view.tokenModal)view.tokenModal.close();
+        view.cache.set(producerKey,beforeProducer);view.tokenMetadata=beforeTokenMetadata;
+        if(beforeStored===undefined)mem.delete(cacheKey);else mem.set(cacheKey,beforeStored);
+        view.refreshListPresentation();
+    }
     assert.ok(Array.from(doc.querySelectorAll('.miau-decks-card-pile')).some(stack=>stack.children.length>8),'single pile even for a large category');
     assert.ok(doc.querySelector('.miau-decks-stack-title').textContent);
     assert.match(doc.querySelector('.miau-decks-stack-meta').textContent,/Tenho/);
