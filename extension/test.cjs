@@ -18,7 +18,7 @@ function unitEnvironment(fetch, extras = {}) {
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible, MiauDecksView, loadBrowserSecrets, saveBrowserSecrets, catalogMatch};\n})();', context);
   return context.api;
 }
 
@@ -188,9 +188,9 @@ test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.content_scripts, undefined);
   assert.deepEqual(manifest.permissions, ['storage']);
-  // Only the data and consent marker use local storage; keys use session storage.
+  // Decks and consent plus explicitly remembered bounded keys fit local storage.
   const { SNAPSHOT_BYTE_LIMIT } = unitEnvironment();
-  const disclosureBytes = Buffer.byteLength('miau-decks-privacy' + JSON.stringify({ version: 1, accepted: true }));
+  const disclosureBytes = Buffer.byteLength('miau-decks-privacy' + JSON.stringify({ version: 2, accepted: true }));
   assert.ok(SNAPSHOT_BYTE_LIMIT + Buffer.byteLength('miau-decks-data') + disclosureBytes < 10485760);
   assert.deepEqual(manifest.host_permissions.sort(), [
     'https://api.bcb.gov.br/*', 'https://api.reefapi.com/*', 'https://api.scryfall.com/*',
@@ -239,6 +239,107 @@ test('decline reads only consent marker, not decks or session keys', async () =>
   await opening;
   assert.deepEqual(reads, ['miau-decks-privacy']);
   assert.deepEqual(writes, []);
+});
+
+
+test('catalogue resolves flavour and face aliases without modifying saved rows', async () => {
+  const {MiauDecksView,visualFaces,catalogMatch} = unitEnvironment();
+  const make=(name,type,id,extra={})=>({object:'card',name,type_line:type,id,oracle_id:id,image_uris:{small:'https://cards.scryfall.io/small/front/'+id+'.png'},...extra});
+  const alternate=make('Canonical Enchantment','Enchantment','a',{flavor_name:"Hero's Rage"});
+  const adventure=make('Murderous Rider // Swift End','Creature — Zombie Knight // Instant — Adventure','b',{card_faces:[{name:'Murderous Rider'},{name:'Swift End'}]});
+  const single=make('Canonical Land','Land','c',{flavor_name:'Alias missing from collection'});
+  const wrong=make('Unrelated','Artifact','d');
+  const canonical={...alternate,id:'a-normal',flavor_name:undefined};
+  const saved=[
+    {name:"Hero's Rage",count:2,board:'Main',owned:1,note:'keep'},
+    {name:'Murderous Rider',count:1,board:'Main'},
+    {name:'Alias missing from collection',count:1,board:'Main'},
+    {name:'Unknown name',count:1,board:'Main'},
+    {name:'Canonical Enchantment',count:1,board:'Sideboard'},
+  ];
+  const before=JSON.stringify(saved);
+  const calls=[];
+  const view=new MiauDecksView({root:{},app:{}},{});
+  view.deck=saved;
+  view.scry=async args=>{
+    const u=new URL(args.url);calls.push(u.pathname==='/cards/named'?u.searchParams.get('fuzzy'):u.pathname);
+    if(u.pathname==='/cards/collection')return {data:[alternate,adventure,canonical,null]};
+    if(u.searchParams.get('fuzzy')==='Alias missing from collection')return single;
+    return wrong;
+  };
+  await view.enrichCategories();
+  assert.equal(view.cache.get("hero's rage"),alternate);
+  assert.equal(view.cache.get('murderous rider'),adventure);
+  assert.equal(view.cache.get('alias missing from collection'),single);
+  assert.equal(view.cache.get('canonical enchantment'),canonical);
+  assert.equal(view.cache.has('unknown name'),false,'do not accept unrelated fuzzy response');
+  assert.equal(view.displayCategory(saved[0]),'Encantamentos');
+  assert.equal(view.displayCategory(saved[1]),'Criaturas');
+  assert.equal(view.displayCategory(saved[2]),'Terrenos');
+  assert.equal(view.displayCategory(saved[4]),'Sideboard');
+  assert.equal(visualFaces(saved[0],view.cache.get("hero's rage"),'small')[0].url,alternate.image_uris.small);
+  assert.equal(catalogMatch("Hero's Rage",[alternate,{...alternate,oracle_id:'another'}]),null);
+  assert.equal(JSON.stringify(saved),before);
+  await view.enrichCategories();
+  assert.deepEqual(calls.filter(n=>!n.startsWith('/')),['Alias missing from collection','Unknown name']);
+  // A card that was unresolved earlier can be resolved on explicit click.
+  view.scry=async()=>({...wrong,flavor_name:'Unknown name'});
+  const ui=[];
+  view.closeArtPicker=()=>{};
+  view.refreshListPresentation=()=>ui.push('grid');
+  view.refreshTokens=async()=>{};
+  view.showDetail=(card,row)=>{ui.push('detail');assert.equal(row,saved[3]);assert.equal(card.name,'Unrelated');};
+  await view.selectRow(saved[3]);
+  assert.deepEqual(ui,['grid','detail']);
+  assert.equal(view.displayCategory(saved[3]),'Artefatos');
+  assert.equal(JSON.stringify(saved),before);
+});
+
+test('profile-only key opt-in survives fresh session and never silently persists legacy session keys', async () => {
+  const copy=x=>JSON.parse(JSON.stringify(x));
+  const area=initial=>{
+    let data=copy(initial),ignore=false;
+    return {access:[],ignoreWrites(v){ignore=v;},async get(k){return k in data?{[k]:copy(data[k])}:{};},
+      async set(v){if(!ignore)Object.assign(data,copy(v));},async remove(k){delete data[k];},
+      async setAccessLevel(v){this.access.push(v.accessLevel);},snapshot(){return copy(data);}};
+  };
+  const legacy={myp:'fixture-myp',reef:'fixture-reef'};
+  const initial={decks:[{id:'old',name:'Deck da versão anterior',cards:[{name:'Carta existente',count:2,board:'Main',owned:1,note:'keep'}]}],activeDeckId:'old'};
+  const local=area({'miau-decks-data':initial,'miau-decks-privacy':{version:1,accepted:true}}),session=area({'miau-decks-session-keys':legacy});
+  const chrome={storage:{local,session}};
+  const api=unitEnvironment(undefined,{chrome});
+  const oldStore=new api.MiauDecksPlugin();
+  await oldStore.loadSettings();
+  oldStore.decks.push({id:'new',name:'Deck criado antes da atualização',cards:[{name:'Outra carta',count:1,board:'Main',owned:1}]});
+  await oldStore.persistDecks('new');
+  const savedDecks=copy(local.snapshot()['miau-decks-data']);
+  const previous=await api.loadBrowserSecrets();
+  assert.equal(previous.remember,false);assert.deepEqual(copy(previous.keys),legacy);
+  assert.equal(local.snapshot()['miau-decks-local-keys'],undefined,'reading old session is not consent to persist');
+  local.ignoreWrites(true);
+  await assert.rejects(api.saveBrowserSecrets(legacy,true),/confirmar as chaves/);
+  assert.deepEqual(session.snapshot()['miau-decks-session-keys'],legacy,'failed profile write preserves old session');
+  local.ignoreWrites(false);
+  await api.saveBrowserSecrets(legacy,true);
+  assert.deepEqual(local.snapshot()['miau-decks-local-keys'],legacy);
+  assert.equal(session.snapshot()['miau-decks-session-keys'],undefined);
+  const fresh=unitEnvironment(undefined,{chrome:{storage:{local,session:area({})}}});
+  const remembered=await fresh.loadBrowserSecrets();
+  const newStore=new fresh.MiauDecksPlugin();
+  await newStore.loadSettings();
+  assert.equal(newStore.activeDeckId,'new');
+  assert.deepEqual(copy(newStore.decks),savedDecks.decks);
+  assert.deepEqual(local.snapshot()['miau-decks-data'],savedDecks);
+  assert.doesNotMatch(JSON.stringify(savedDecks),/fixture-myp|fixture-reef|local-keys/);
+  assert.equal(remembered.remember,true);assert.deepEqual(copy(remembered.keys),legacy);
+  assert.ok(local.access.every(v=>v==='TRUSTED_CONTEXTS'));
+  await api.saveBrowserSecrets({myp:'',reef:legacy.reef},false);
+  assert.equal(local.snapshot()['miau-decks-local-keys'],undefined);
+  assert.deepEqual(copy((await api.loadBrowserSecrets()).keys),{myp:'',reef:legacy.reef});
+  await api.saveBrowserSecrets({myp:'',reef:''},true);
+  assert.equal(local.snapshot()['miau-decks-local-keys'],undefined);
+  assert.deepEqual(copy((await api.loadBrowserSecrets()).keys),{myp:'',reef:''});
+  assert.deepEqual(local.snapshot()['miau-decks-data'],savedDecks);
 });
 
 test('backup supports current and legacy Obsidian data and projects only supported fields', () => {
@@ -716,7 +817,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await worker.evaluate(async data => {
       await chrome.storage.local.set({
         'miau-decks-data': data,
-        'miau-decks-privacy': { version: 0, accepted: true },
+        'miau-decks-privacy': { version: 1, accepted: true },
       });
     }, fixtureData);
     const opened = context.waitForEvent('page');
@@ -733,7 +834,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(allRequests.length, 0, 'decline does not request data');
     const declined = await worker.evaluate(() => chrome.storage.local.get(['miau-decks-data', 'miau-decks-privacy']));
     assert.deepEqual(declined['miau-decks-data'], fixtureData);
-    assert.deepEqual(declined['miau-decks-privacy'], { version: 0, accepted: true });
+    assert.deepEqual(declined['miau-decks-privacy'], { version: 1, accepted: true });
     // Clear only the synthetic deck, then explicitly consent and run the original flow.
     await worker.evaluate(() => chrome.storage.local.remove('miau-decks-data'));
     await click('Rever aviso de privacidade');
@@ -742,7 +843,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByRole('button', { name: 'Importar deck', exact: true }).waitFor();
     assert.deepEqual(
       (await worker.evaluate(() => chrome.storage.local.get('miau-decks-privacy')))['miau-decks-privacy'],
-      { version: 1, accepted: true },
+      { version: 2, accepted: true },
     );
     // The standalone catalogue is independent of deck selection and storage.
     const beforeLoose = await page.evaluate(async () =>
@@ -840,6 +941,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const gearBox=await gear.boundingBox();assert.ok(Math.abs(gearBox.width-gearBox.height)<=1);
     await click('Ajustes');
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
+    await page.getByLabel('Guardar chaves neste navegador', { exact: true }).check();
     await click('Salvar ajustes');
     await page.locator('.miau-decks-price').filter({ hasText: 'MYP Cards' })
       .getByRole('button', { name: 'Consultar', exact: true }).click();
@@ -881,7 +983,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const beforeAnalysis = await page.evaluate(async () =>
       (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await click('Análise do deck');
-    const analysis = page.locator('dialog.browser-modal-explicit-dismissal');
+    const analysis = page.locator('dialog.browser-modal-explicit-dismissal').filter({has:page.locator('.miau-decks-analysis')});
     await analysis.getByText('Visão geral').waitFor();
     const closeAnalysis = analysis.getByRole('button', { name: 'Fechar análise', exact: true });
     const hit = await closeAnalysis.boundingBox();
@@ -901,6 +1003,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     }));
     await analysis.getByRole('button', { name: 'Funções', exact: true }).click();
     await analysis.getByRole('button', { name: /Compra de cartas:/ }).click();
+    await analysis.getByRole('button',{name:'Ver carta Líder de Teste',exact:true}).click();
+    const roleZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-rules')});
+    await roleZoom.getByRole('heading',{name:'Líder de Teste',exact:true}).waitFor();
+    await roleZoom.getByText('Flying. Draw a card.',{exact:true}).waitFor();
+    await roleZoom.getByRole('link',{name:'Ver na LigaMagic · Líder de Teste'}).waitFor();
+    const roleBounds=await roleZoom.boundingBox();
+    await page.mouse.click(Math.max(1,roleBounds.x-6),roleBounds.y+roleBounds.height/2);
+    await roleZoom.waitFor({state:'hidden'});
+    await analysis.getByRole('button',{name:'Ver carta Líder de Teste',exact:true}).waitFor();
     await analysis.getByRole('button', { name: 'Editar funções de Líder de Teste' }).click();
     const roleEditor = page.locator('dialog').filter({has:page.locator('.miau-decks-role-editor')});
     await roleEditor.waitFor();
@@ -938,6 +1049,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
     await click('Grade');
+    const beforeUpdate=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await context.close();
 
     await launch();
@@ -945,6 +1057,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     page = await context.newPage();
     await page.goto(appUrl);
     await page.getByText(/1\/4 na coleção/).waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeUpdate,'same extension path/profile keeps all decks through restart');
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
     await page.getByText('Nota que sobrevive ao navegador', { exact: true }).waitFor();
     await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
@@ -952,7 +1065,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token'], 'cached price must not make another request');
     await click('Ajustes');
-    assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), '');
+    assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), 'fixture-session-token');
+    assert.equal(await page.getByLabel('Guardar chaves neste navegador', { exact: true }).isChecked(),true);
     const backupSettings=page.getByRole('dialog',{name:'Ajustes do Miau Decks'});
     assert.equal(await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Exportar backup',exact:true}).count(),0);
     assert.equal(await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar backup',exact:true}).count(),0);

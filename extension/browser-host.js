@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 const DATA_KEY = 'miau-decks-data';
 const SECRET_KEY = 'miau-decks-session-keys';
+const LOCAL_SECRET_KEY = 'miau-decks-local-keys';
+const SECRET_VALUE_LIMIT = 4096;
 
 // Chrome 114+ storage.local has a 10 MiB quota including JSON and key bytes.
-// Keep a 2 MiB margin for key/consent metadata; session keys use a separate area.
+// Keep a 2 MiB margin for consent and optional bounded profile-only keys.
 const SNAPSHOT_BYTE_LIMIT = 8 * 1024 * 1024;
 const MAX_DECKS = 200;
 const MAX_ROWS_PER_DECK = 2000;
@@ -73,6 +75,50 @@ async function checkedLocalWrite(data) {
   if (canonicalStorageValue(current) !== canonicalStorageValue(snapshot)) {
     throw Error('Não foi possível confirmar o armazenamento');
   }
+}
+
+// Secret records are deliberately independent of deck snapshots and exports.
+function validBrowserKeys(value){
+  if (!isRecord(value) || Object.keys(value).some(key => !['myp','reef'].includes(key))) throw Error('Configuração de chaves inválida');
+  const keys = {};
+  for (const provider of ['myp','reef']){
+    const v = value[provider] ?? '';
+    if(typeof v!=='string' || v.length>SECRET_VALUE_LIMIT || /[\x00-\x1f\x7f]/.test(v)) throw Error('Configuração de chaves inválida');
+    keys[provider]=v;
+  }
+  return keys;
+}
+async function checkedKeyWrite(area,key,value){
+  await area.set({[key]:value});
+  const actual=(await area.get(key))[key];
+  if(canonicalStorageValue(actual)!==canonicalStorageValue(value))throw Error('Não foi possível confirmar as chaves');
+}
+async function checkedKeyRemove(area,key){
+  await area.remove(key);
+  if((await area.get(key))[key]!==undefined)throw Error('Não foi possível remover as chaves');
+}
+async function loadBrowserSecrets(){
+  // Only called after the privacy disclosure has been accepted in start().
+  const local=chrome.storage.local,session=chrome.storage.session;
+  if(local.setAccessLevel)await local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
+  const saved=(await local.get(LOCAL_SECRET_KEY))[LOCAL_SECRET_KEY];
+  if(saved!==undefined)return {keys:validBrowserKeys(saved),remember:true};
+  const legacy=(await session.get(SECRET_KEY))[SECRET_KEY]??{};
+  return {keys:validBrowserKeys(legacy),remember:false};
+}
+async function saveBrowserSecrets(value,remember){
+  const keys=validBrowserKeys(value),local=chrome.storage.local,session=chrome.storage.session;
+  // Copy to the requested area and confirm before clearing the old one.
+  // Local record is authoritative if present, so a failed write never reports
+  // that a switch between session/profile storage succeeded.
+  if(remember&&(keys.myp||keys.reef)){
+    await checkedKeyWrite(local,LOCAL_SECRET_KEY,keys);
+    await checkedKeyRemove(session,SECRET_KEY);
+    return {keys,remember:true};
+  }
+  await checkedKeyWrite(session,SECRET_KEY,keys);
+  await checkedKeyRemove(local,LOCAL_SECRET_KEY);
+  return {keys,remember:false};
 }
 
 function createEl(tag, { cls, text, type, href, value, attr } = {}) {

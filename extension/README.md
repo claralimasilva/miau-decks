@@ -29,7 +29,7 @@ Na busca avulsa, **Outras artes** abre uma comparação temporária de impressõ
 3. Ative o **Modo do desenvolvedor**, clique em **Carregar sem compactação** e selecione a pasta `extension/dist`.
 4. No menu de extensões, fixe **Miau Decks** e clique no ícone.
 
-Depois de atualizar o código, gere o build novamente e clique em **Recarregar** na tela de extensões. Use o mesmo perfil e o mesmo caminho da pasta carregada para manter a identidade local da extensão.
+Depois de atualizar o código, gere o build novamente e clique em **Recarregar** na tela de extensões. Para os ZIPs manuais, extraia o conteúdo da nova versão no mesmo caminho da pasta já carregada, substituindo os arquivos da extensão (não desinstale e não carregue outra pasta). Use o mesmo perfil e caminho para manter o ID. A versão de loja também precisa atualizar o mesmo item. Uma identidade/perfil diferente não acessa o armazenamento antigo.
 
 ## Procurar cartas avulsas
 
@@ -45,7 +45,7 @@ O JSON local tem limite de 8 MiB, dentro da cota padrão de 10 MiB do Chromium, 
 
 ## Preços, permissões e diferenças do Obsidian
 
-As chaves MYP e ReefAPI são configuradas em **Ajustes** e ficam na sessão local do navegador. Sobrevivem a fechar a aba e são limpas ao encerrar o navegador ou recarregar a extensão. Ficam fora do arquivo de backup e dos dados persistentes. Para excluir uma chave durante a sessão, deixe o campo vazio e salve.
+As chaves MYP e ReefAPI são configuradas em **Ajustes**. Por padrão ficam na sessão local do navegador e são limpas ao encerrar o navegador ou recarregar a extensão. Se quiser manter as chaves após reiniciar ou atualizar, marque **Guardar chaves neste navegador** e salve. Elas ficam no mesmo perfil e ID da extensão, em armazenamento local separado, sem criptografia aplicada pelo Miau Decks, nunca em backups, no JSON dos decks nem em sincronização. Para apagar uma chave, deixe seu campo vazio e salve; desmarcar e salvar volta ao modo de sessão. A atualização não recupera uma chave que já foi apagada pela sessão anterior nem transfere chaves entre IDs diferentes.
 
 Os destinos autorizados para consultas são Scryfall, Moxfield API2, MYP Cards, ReefAPI e Banco Central. As imagens usam a CDN do Scryfall. LigaMagic continua exigindo chave e saldo ReefAPI, consumindo quatro créditos por clique em **Consultar** ou **Atualizar**. MYP pode ser consultado sem token. As requisições de API da extensão não enviam cookies nem seguem redirecionamentos; as imagens são solicitadas diretamente à CDN do Scryfall. Se o serviço retornar um redirecionamento ou recusar acesso, a tela de cotação preserva o último preço e a importação pelo Moxfield oferece a alternativa de colar a lista de cartas.
 
@@ -87,3 +87,5 @@ Cada deck tem uma seção **Em avaliação** para avaliar cartas sem incluí-las
 A seção **Tokens** deriva as fichas relacionadas pelo componente `token` de `all_parts` do catálogo Scryfall das cartas do deck ativo e comandante, identificadas pelo ID exato. Exibe a arte quando disponível e as cartas relacionadas; não estima quantidade de fichas geradas, não inclui reserva/Em avaliação, não acrescenta cards ao deck, coleção, análise, preços, Conta Miau ou backup. Remover a última carta relacionada retira a ficha da seção. A seção não altera por filtro de coleção. Metadados públicos ficam em cache local limitado separado do backup. A resolução de fichas usa o endpoint de coleção já existente em lotes até 75, no máximo 150 IDs por ação. Cartas ainda não verificadas ou fichas indisponíveis são informadas; Atualizar tokens consulta explicitamente até 150 cartas do deck ativo e as fichas faltantes, sem consultar preços. Sem alteração de permissões, nenhuma sincronização ativada.
 
 As relações são indexadas por Oracle e impressão confirmados, nunca só pelo nome. Se os dados atuais estiverem ausentes, inválidos ou divergentes, a carta permanece não verificada; fichas previamente carregadas só são reaproveitadas quando a relação atual estiver comprovada. Tentativas automáticas são limitadas por assinatura de deck durante a sessão, sem repetir ao alternar entre decks; o botão permite nova consulta explícita.
+
+Cartas importadas com nome alternativo de impressão ou com o nome de uma face são indexadas apenas quando o catálogo confirma esse nome. Para poucas cartas ainda não identificadas após os lotes (até 12 por carregamento de deck), há uma consulta individual limitada pela mesma fila do Scryfall. Se o catálogo não confirmar o nome, não se escolhe uma carta por aproximação sem confirmação. A ficha e a Grade/Pilha passam a reutilizar os mesmos metadados, sem renomear, mesclar ou alterar cópias, anotações, propriedade ou artes salvas. Nenhuma consulta de preço é adicionada.

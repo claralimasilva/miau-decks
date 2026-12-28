@@ -2,7 +2,7 @@
 const PORTABLE_SETTINGS = ['maxSimilar', 'splitRatio'];
 
 const PRIVACY_KEY = 'miau-decks-privacy';
-const PRIVACY_VERSION = 1;
+const PRIVACY_VERSION = 2;
 
 function privacyLink(root) {
   return root.createEl('a', {
@@ -19,7 +19,7 @@ async function requestPrivacyConsent(root) {
   root.addClass('browser-privacy');
   root.createEl('h1', { text: 'Privacidade do Miau Decks' });
   root.createEl('p', { text: 'Seus decks, coleção, comentários e preferências ficam neste perfil do navegador. Não há conta, sincronização remota, anúncios ou telemetria próprios.' });
-  root.createEl('p', { text: 'Para exibir cartas, artes, sugestões e importar decks públicos, consultamos Scryfall e Moxfield. Consultas de preços enviam o nome da carta ao MYP Cards ou ReefAPI (LigaMagic); sua chave, se informada, fica somente na sessão e acompanha a consulta ao serviço correspondente. A cotação de câmbio vem do Banco Central. Esses serviços recebem seus dados de consulta e dados técnicos de conexão.' });
+  root.createEl('p', { text: 'Para exibir cartas, artes, sugestões e importar decks públicos, consultamos Scryfall e Moxfield. Consultas de preços enviam o nome da carta ao MYP Cards ou ReefAPI (LigaMagic); sua chave, se informada, acompanha a consulta ao serviço correspondente. Por padrão fica na sessão. Em Ajustes, você pode escolher guardá-la somente neste perfil local, inclusive entre atualizações. A cotação de câmbio vem do Banco Central. Esses serviços recebem seus dados de consulta e dados técnicos de conexão.' });
   root.createEl('p', { text: 'O armazenamento local não é um cofre criptografado. Não inclua informações pessoais sensíveis nos comentários ou nomes dos decks. Você pode exportar um backup sem chaves no menu Exportar backup em Ajustes ou remover a extensão para apagar os dados locais.' });
   privacyLink(root);
   const controls = root.createDiv({ cls: 'browser-controls' });
@@ -179,7 +179,7 @@ class BrowserSettings extends Modal {
   onOpen() {
     const root = this.contentEl;
     root.createEl('h2', { text: 'Ajustes do Miau Decks' });
-    root.createEl('p', { text: 'As chaves ficam nesta sessão do navegador. Preços são consultados ao clicar em Consultar ou Atualizar.' });
+    root.createEl('p', { text: 'Preços são consultados ao clicar em Consultar ou Atualizar. Se desejar, guarde as chaves neste perfil do navegador para não digitá-las novamente após uma atualização.' });
     privacyLink(root);
     const inputs = {};
     for (const [provider, title] of [
@@ -189,22 +189,32 @@ class BrowserSettings extends Modal {
       const label = root.createEl('label', { cls: 'browser-field', text: title });
       inputs[provider] = label.createEl('input', {
         type: 'password', value: this.store.getSecret(provider),
-        attr: { autocomplete: 'off', spellcheck: 'false' },
+        attr: { autocomplete: 'off', spellcheck: 'false', maxlength: SECRET_VALUE_LIMIT },
       });
     }
+    const rememberLabel = root.createEl('label', { cls: 'browser-field' });
+    const remember = rememberLabel.createEl('input', { type: 'checkbox', attr:{ 'aria-label': 'Guardar chaves neste navegador' } });
+    remember.checked = this.store.rememberSecrets === true;
+    rememberLabel.createSpan({text:'Guardar chaves neste navegador'});
+    root.createEl('small',{text:'Armazenamento local, não criptografado pelo Miau Decks. As chaves não entram em backups, sincronização ou outras extensões. Para apagar, esvazie os campos e salve; para voltar ao modo de sessão, desmarque a opção.'});
     const label = root.createEl('label', { cls: 'browser-field', text: 'Quantidade de cartas parecidas' });
     const max = label.createEl('input', {
       type: 'number', value: this.store.settings.maxSimilar, attr: { min: 3, max: 12, step: 1, required: '' },
     });
     new Setting(root).addButton(button => button.setButtonText('Salvar ajustes').setCta().onClick(async () => {
-      if (!max.reportValidity()) return;
-      const keys = { myp: inputs.myp.value.trim(), reef: inputs.reef.value.trim() };
-      await chrome.storage.session.set({ [SECRET_KEY]: keys });
-      this.store.sessionSecrets = keys;
-      this.store.secretEpoch++;
-      this.store.settings.maxSimilar = max.valueAsNumber;
-      await this.store.saveSettings();
-      this.close();
+      if (this.saving || !max.reportValidity() || this.store.storageFailed || this.store.replacing) return;
+      this.saving=true;
+      try{
+        const keys = { myp: inputs.myp.value.trim(), reef: inputs.reef.value.trim() };
+        const saved = await saveBrowserSecrets(keys,remember.checked);
+        this.store.sessionSecrets = saved.keys;
+        this.store.rememberSecrets = saved.remember;
+        this.store.secretEpoch++;
+        this.store.settings.maxSimilar = max.valueAsNumber;
+        await this.store.saveSettings();
+        this.close();
+      }catch(_){new Notice('Não foi possível confirmar os ajustes. Reabra a extensão para conferir as chaves antes de tentar novamente.');}
+      finally{this.saving=false;}
     }));
     root.createEl('h3',{text:'Backups e listas'});
     const controls=root.createDiv({cls:'browser-controls'});
@@ -261,7 +271,9 @@ async function start() {
     if (!await requestPrivacyConsent(root)) return;
     const store = new MiauDecksPlugin();
     await store.loadSettings();
-    store.sessionSecrets = (await chrome.storage.session.get(SECRET_KEY))[SECRET_KEY] ?? {};
+    const secrets = await loadBrowserSecrets();
+    store.sessionSecrets = secrets.keys;
+    store.rememberSecrets = secrets.remember;
     const view = new BrowserDecksView({ root, app: store.app }, store);
     await view.onOpen();
     // Closing or reloading the page releases the Web Lock.
