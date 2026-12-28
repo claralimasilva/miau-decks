@@ -88,12 +88,15 @@ function validRow(row) {
     && (row.preferredArt === undefined || validPreferredArt(row.preferredArt));
 }
 
-function readBackup(text) {
+function readBackup(text, { decksOnly = false } = {}) {
   if (typeof text !== 'string' || new TextEncoder().encode(text).byteLength > SNAPSHOT_BYTE_LIMIT) {
     throw Error('Backup acima de 8 MiB');
   }
   const data = JSON.parse(text);
   if (!isRecord(data)) throw Error('Formato de backup inválido');
+  if (decksOnly && (!Array.isArray(data.decks) || Object.hasOwn(data, 'deck'))) {
+    throw Error('Use um backup JSON com lista de decks.');
+  }
   const decks = data.decks ?? (Array.isArray(data.deck) ? [{ id: makeId(), name: 'Meu deck', cards: data.deck }] : null);
   if (!Array.isArray(decks)) throw Error('Lista de decks ausente');
   const ids = new Set();
@@ -111,6 +114,9 @@ function readBackup(text) {
       name, count, board, owned, note, functions, preferredArt,
     })),
   }));
+  // The additive path only reads the supported deck records; settings,
+  // quotes, exchange and any credential material in a backup are ignored.
+  if (decksOnly) return validatePortableSnapshot({ decks: normalized });
   const priceQuotes = Object.create(null);
   for (const [key, value] of Object.entries(isRecord(data.priceQuotes) ? data.priceQuotes : {})) {
     if (!/^(myp|liga)\|/.test(key) || key.length > 350) continue;
@@ -126,6 +132,63 @@ function readBackup(text) {
     priceQuotes,
     exchange: { quote: cleanPtax(data.exchange?.quote), attemptedDay: typeof attemptedDay === 'string' ? attemptedDay : '' },
   }));
+}
+
+
+function localBackupSnapshot(store) {
+  return validatePortableSnapshot(portableData({
+    settings: store.settings, decks: store.decks, activeDeckId: store.activeDeckId,
+    priceQuotes: store.priceQuotes,
+    exchange: { quote: store.exchangeQuote, attemptedDay: store.exchangeAttemptDay },
+  }));
+}
+
+// Deterministic ID and name for a divergent copy with the same original ID.
+// The hash is only a local disambiguator, never proof that two decks are equal.
+// Compare complete canonical content and probe for collisions before insertion.
+async function backupCopyId(deck) {
+  const digest = await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(canonicalStorageValue(deck)));
+  return 'backup-' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function backupCopyName(name) {
+  const suffix = ' (cópia do backup)';
+  return name.slice(0, 256 - suffix.length).replace(/[\uD800-\uDBFF]$/, '') + suffix;
+}
+
+async function mergeBackupDecks(local, incoming) {
+  const base = validatePortableSnapshot(local);
+  const imported = validatePortableSnapshot({ decks: incoming.decks });
+  const decks = [...base.decks];
+  const byId = new Map(decks.map(deck => [deck.id, deck]));
+  const reservedIds = new Set(imported.decks.map(deck => deck.id));
+  let added = 0, skipped = 0, conflicts = 0;
+  const equal = (a, b) => canonicalStorageValue(a) === canonicalStorageValue(b);
+  for (const external of imported.decks) {
+    const original = byId.get(external.id);
+    let candidate = external;
+    if (original) {
+      if (equal(original, external)) { skipped++; continue; }
+      const prefix = await backupCopyId(external);
+      const name = backupCopyName(external.name);
+      let id = prefix, n = 2;
+      while (byId.has(id) || reservedIds.has(id)) {
+        if (byId.has(id) && equal(byId.get(id), { ...external, id, name })) break;
+        id = prefix + '-' + n++;
+      }
+      candidate = { ...external, id, name };
+      if (byId.has(id)) { skipped++; continue; }
+      conflicts++;
+    }
+    decks.push(candidate);
+    byId.set(candidate.id, candidate);
+    added++;
+  }
+  // Validate the complete combined snapshot, including the current settings
+  // and quotes, before attempting any write. Active selection stays local.
+  const data = validatePortableSnapshot({ ...base, decks });
+  return { data, added, skipped, conflicts };
 }
 
 async function exportBackup(store) {
@@ -146,27 +209,73 @@ async function exportBackup(store) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-async function importBackup(file, store) {
+async function importBackup(file, store, mode = 'replace') {
+  let ownsImport = false;
   let ownsReplacement = false;
   let replacementCommitted = false;
+  let lockedPage = null, priorInert = false, priorBusy = null;
   try {
-    if (!store.storageLoaded || store.storageFailed || store.replacing) return;
+    if (!store.storageLoaded || store.storageFailed || store.replacing || store.importing) return;
+    if (!['replace', 'merge'].includes(mode)) throw Error('Modo de importação inválido');
+    store.importing = true;
+    ownsImport = true;
     if (file.size > SNAPSHOT_BYTE_LIMIT) throw Error('Backup acima de 8 MiB');
     const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-    const data = readBackup(text);
+    let data = readBackup(text, { decksOnly: mode === 'merge' });
     if (!store.storageLoaded || store.storageFailed || store.replacing) return;
-    if (!window.confirm('Substituir todos os decks, ajustes e cotações locais pelo conteúdo do backup?')) return;
+    if (mode === 'merge') {
+      // Drain the current writer before reading the local snapshot. If an edit
+      // or write occurs while planning, stop instead of overwriting it.
+      const queue = store.saveQueue;
+      await queue;
+      if (store.storageFailed || store.replacing) return;
+      if (store.saveQueue !== queue) throw Error('A biblioteca mudou durante a importação');
+      const base = localBackupSnapshot(store);
+      const plan = await mergeBackupDecks(base, data);
+      if (store.storageFailed || store.replacing) return;
+      if (store.saveQueue !== queue || canonicalStorageValue(localBackupSnapshot(store)) !== canonicalStorageValue(base)) {
+        throw Error('A biblioteca mudou durante a importação');
+      }
+      if (!plan.added) {
+        new Notice('Nenhum deck novo. ' + plan.skipped + ' já existente(s); nada foi alterado.');
+        return;
+      }
+      const summary = 'Adicionar ' + plan.added + ' deck(s) deste backup?' +
+        (plan.conflicts ? '\n' + plan.conflicts + ' versão(ões) divergente(s) serão conservadas como cópias.' : '') +
+        (plan.skipped ? '\n' + plan.skipped + ' duplicado(s) serão ignorados.' : '') +
+        '\nOs decks atuais, ajustes, chaves e cotações serão mantidos.';
+      if (!window.confirm(summary)) return;
+      data = plan.data;
+    } else if (!window.confirm('Substituir todos os decks, ajustes e cotações locais pelo conteúdo do backup?')) return;
     store.replacing = true;
     ownsReplacement = true;
-    await store.saveQueue;
+    if (typeof document !== 'undefined' && document.body) {
+      lockedPage = document.body;
+      priorInert = lockedPage.inert;
+      priorBusy = lockedPage.getAttribute('aria-busy');
+      lockedPage.inert = true;
+      lockedPage.setAttribute('aria-busy', 'true');
+    }
+    if (mode === 'replace') await store.saveQueue;
     await store.replaceData(data);
     replacementCommitted = true;
     location.reload();
   } catch (error) {
     if (ownsReplacement && !replacementCommitted) store.replacing = false;
     if (replacementCommitted) store.failStorage();
-    console.error('Miau Decks', error);
-    if (!store.storageFailed) new Notice('Não foi possível importar o backup. Os dados locais foram preservados.');
+    // A malformed JSON error can contain fragments of a user-owned backup.
+    // Do not send the error/payload to the console or any external service.
+    console.error('Miau Decks: importação não concluída');
+    if (!store.storageFailed) new Notice(mode === 'merge'
+      ? 'Não foi possível adicionar os decks. Os dados locais foram preservados.'
+      : 'Não foi possível importar o backup. Os dados locais foram preservados.');
+  } finally {
+    if (ownsImport && !replacementCommitted) store.importing = false;
+    if (lockedPage && (!replacementCommitted || store.storageFailed)) {
+      lockedPage.inert = priorInert;
+      if (priorBusy === null) lockedPage.removeAttribute('aria-busy');
+      else lockedPage.setAttribute('aria-busy', priorBusy);
+    }
   }
 }
 
@@ -202,7 +311,7 @@ class BrowserSettings extends Modal {
       type: 'number', value: this.store.settings.maxSimilar, attr: { min: 3, max: 12, step: 1, required: '' },
     });
     new Setting(root).addButton(button => button.setButtonText('Salvar ajustes').setCta().onClick(async () => {
-      if (this.saving || !max.reportValidity() || this.store.storageFailed || this.store.replacing) return;
+      if (this.saving || !max.reportValidity() || this.store.storageFailed || this.store.replacing || this.store.importing) return;
       this.saving=true;
       try{
         const keys = { myp: inputs.myp.value.trim(), reef: inputs.reef.value.trim() };
@@ -221,9 +330,19 @@ class BrowserSettings extends Modal {
     const exportButton=controls.createEl('button',{text:'Exportar backup',attr:{type:'button','aria-haspopup':'true'}});
     const importButton=controls.createEl('button',{text:'Importar backup',attr:{type:'button','aria-haspopup':'true'}});
     const file=controls.createEl('input',{type:'file',attr:{accept:'.json,application/json',hidden:'','aria-label':'Arquivo backup JSON'}});
-    file.onchange=async()=>{const [selected]=file.files;file.value='';if(selected)await importBackup(selected,this.store);};
+    let jsonMode='replace';
+    const chooseJson=mode=>{jsonMode=mode;file.click();};
+    file.onchange=async()=>{
+      const [selected]=file.files;file.value='';
+      if(!selected)return;
+      if(this.saving){new Notice('Aguarde o salvamento dos ajustes antes de importar.');return;}
+      if(this.store.importing||this.store.replacing)return;
+      importButton.disabled=true;
+      try{await importBackup(selected,this.store,jsonMode);}
+      finally{importButton.disabled=false;}
+    };
     headerMenu(exportButton,[['TXT · lista do deck',()=>exportDeckTxt(this.store)],['JSON · backup completo',()=>exportBackup(this.store)]]);
-    headerMenu(importButton,[['TXT · novo deck',()=>{this.close();new ImportModal(this.app,(text,name)=>this.view.importText(text,{newDeckName:name,strictTxt:true}),true).open();}],['JSON · importar backup',()=>file.click()]]);
+    headerMenu(importButton,[['TXT · novo deck',()=>{this.close();new ImportModal(this.app,(text,name)=>this.view.importText(text,{newDeckName:name,strictTxt:true}),true).open();}],['JSON · adicionar decks (manter atuais)',()=>chooseJson('merge')],['JSON · substituir biblioteca',()=>chooseJson('replace')]]);
   }
 }
 

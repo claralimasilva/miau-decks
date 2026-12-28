@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { webcrypto, createHash } = require('node:crypto');
 
 const extension = path.join(__dirname, 'dist');
 const read = name => readFileSync(path.join(extension, name), 'utf8');
@@ -14,11 +15,11 @@ function unitEnvironment(fetch, extras = {}) {
   const context = vm.createContext({
     HTMLElement: class {},
     window: { addEventListener() {} },
-    URL, URLSearchParams, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
+    URL, URLSearchParams, Headers, AbortSignal, TextEncoder, TextDecoder, crypto: webcrypto, fetch, ...extras,
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible, MiauDecksView, loadBrowserSecrets, saveBrowserSecrets, catalogMatch, readBrowserDeckLayout, browserArtUpgrade};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, mergeBackupDecks, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible, MiauDecksView, loadBrowserSecrets, saveBrowserSecrets, catalogMatch, readBrowserDeckLayout, browserArtUpgrade};\n})();', context);
   return context.api;
 }
 
@@ -192,6 +193,8 @@ test('explicit clipboard copy writes selected art as PNG, not URL, and rejects f
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
+  const officialId=createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex').slice(0,32).replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16)));
+  assert.equal(officialId,'cnbinjamhphejlildolmjigcnnhbogok');
   assert.equal(manifest.name, 'Miau Decks');
   assert.equal(manifest.description, 'Gerenciador visual de decks de Magic: The Gathering.');
   assert.ok(manifest.description.length <= 132);
@@ -616,6 +619,175 @@ test('import rejects oversized, ambiguous and non-UTF-8 data before confirmation
   assert.equal(backend.writes, 3);
 });
 
+test('additive backup keeps current data, skips exact IDs and preserves divergent owned/art copies', async () => {
+  const { readBackup, mergeBackupDecks } = unitEnvironment();
+  const local = diskFixture();
+  local.settings = { maxSimilar: 9, splitRatio: 52 };
+  local.activeDeckId = 'two';
+  local.priceQuotes = { 'myp|id': { at: 1, value: 'R$ 3,50' } };
+  const incoming = {
+    decks: [
+      cloneJson(local.decks[1]), // exact duplicate
+      { id: 'three', name: 'Novo deck', cards: [{ name: 'Carta A', count: 2, owned: 1, board: 'Considering', note: 'nota', functions: ['draw'] }] },
+      { id: 'one', name: 'Deck A', cards: [{ name: 'Carta', count: 3, board: 'Main', owned: 2, note: 'outra versão',
+        preferredArt: {
+          oracleId: '00000000-0000-4000-8000-000000000001', printingId: '00000000-0000-4000-8000-000000000002',
+          edition: 'Teste', collector: '2',
+          images: [{ name: 'Carta', normal: 'https://cards.scryfall.io/normal/front/a/b/00000000-0000-4000-8000-000000000002.jpg', small: '', large: '' }],
+        },
+      }] },
+      { id: 'four', name: 'Deck B', cards: [] }, // different ID, not silently merged
+    ],
+    activeDeckId: 'three', settings: { maxSimilar: 3, mypSecret: 'ignored', reefSecret: 'ignored' },
+    priceQuotes: { 'liga|id': { value: 'R$ 9,00', at: 2 } },
+    exchange: { quote: null, attemptedDay: '2000-01-01' },
+    keys: { myp: 'ignored-secret' },
+  };
+  const originals = cloneJson(local);
+  const imported = readBackup(JSON.stringify(incoming), { decksOnly: true });
+  assert.deepEqual(Object.keys(imported), ['decks']);
+  const plan = await mergeBackupDecks(local, imported);
+  const data = cloneJson(plan.data);
+  assert.equal(plan.added, 3);
+  assert.equal(plan.skipped, 1);
+  assert.equal(plan.conflicts, 1);
+  assert.deepEqual(data.decks.slice(0, 2), originals.decks);
+  assert.equal(data.activeDeckId, originals.activeDeckId);
+  assert.deepEqual(data.settings, originals.settings);
+  assert.deepEqual(data.priceQuotes, originals.priceQuotes);
+  assert.deepEqual(data.exchange, originals.exchange);
+  assert.deepEqual(data.decks.find(deck => deck.id === 'three'), incoming.decks[1]);
+  assert.deepEqual(data.decks.find(deck => deck.id === 'four'), incoming.decks[3]);
+  const conflict = data.decks.find(deck => deck.id.startsWith('backup-'));
+  assert.ok(conflict && conflict.name.endsWith('(cópia do backup)'));
+  assert.notEqual(conflict.id, incoming.decks[2].id);
+  assert.deepEqual(conflict.cards, incoming.decks[2].cards);
+  assert.doesNotMatch(JSON.stringify(data), /ignored-secret|mypSecret|reefSecret|R\$ 9,00/);
+  assert.deepEqual(local, originals);
+  const repeated = await mergeBackupDecks(data, imported);
+  assert.equal(repeated.added, 0);
+  assert.equal(repeated.skipped, incoming.decks.length);
+  assert.deepEqual(cloneJson(repeated.data), data);
+
+  // A conflict-copy ID occupied by unrelated data may not overwrite it.
+  const collision = cloneJson(local);
+  collision.decks.push({ id: conflict.id, name: 'Independente', cards: [] });
+  const collisionPlan = await mergeBackupDecks(collision, imported);
+  assert.deepEqual(cloneJson(collisionPlan.data.decks.slice(0, collision.decks.length)), collision.decks);
+  assert.ok(collisionPlan.data.decks.some(deck => deck.id === conflict.id + '-2'));
+  assert.throws(() => readBackup(JSON.stringify({ deck: [] }), { decksOnly: true }), /lista de decks/);
+  assert.throws(() => readBackup(JSON.stringify({ decks: [], deck: [] }), { decksOnly: true }), /lista de decks/);
+  const malformed = cloneJson(incoming);
+  malformed.decks[1].cards[0].unknownSecret = 'never persist';
+  assert.throws(() => readBackup(JSON.stringify(malformed), { decksOnly: true }), /inválido/);
+  const full = diskFixture();
+  full.decks = Array.from({length: 200}, (_, i) => ({ id: 'deck-' + i, name: 'Deck ' + i, cards: [] }));
+  full.activeDeckId = 'deck-0';
+  await assert.rejects(mergeBackupDecks(full, { decks: [{ id: 'extra', name: 'Extra', cards: [] }] }), /limite/);
+});
+
+test('additive JSON import confirms counts, uses checked storage and never changes keys/settings', async () => {
+  const original = diskFixture();
+  original.settings = { maxSimilar: 9, splitRatio: 52 };
+  original.priceQuotes = { 'myp|id': { at: 1, value: 'R$ 3,50', label: '' } };
+  original.activeDeckId = 'two';
+  const backend = storageFixture(original), notices = [], confirmations = [];
+  let reloads = 0, recoveries = 0, accept = true, store;
+  const status = {
+    replaceChildren() {},
+    createDiv(options) { notices.push(options.text); return { remove() {} }; },
+  };
+  const file = data => {
+    const bytes = Buffer.from(JSON.stringify(data), 'utf8');
+    return { size: bytes.length, arrayBuffer: async () => Uint8Array.from(bytes).buffer };
+  };
+  const { importBackup, MiauDecksPlugin } = unitEnvironment(undefined, {
+    chrome: { storage: { local: backend } },
+    window: { addEventListener() {}, confirm(message) { confirmations.push(message); return accept; } },
+    document: { querySelectorAll: () => [], querySelector: () => status },
+    location: { reload() { reloads++; } },
+    setTimeout() {},
+  });
+  store = new MiauDecksPlugin();
+  store.showStorageFailure = () => { recoveries++; };
+  await store.loadSettings();
+  store.sessionSecrets = { myp: 'local-key', reef: 'local-reef' };
+  store.rememberSecrets = true;
+  const incoming = {
+    decks: [cloneJson(original.decks[1]), { id: 'one', name: 'Outra versão', cards: [{ name: 'Carta', count: 2, owned: 1 }] }],
+    settings: { maxSimilar: 3, mypSecret: 'never-use' }, activeDeckId: 'one', priceQuotes: {},
+  };
+  // A declined confirmation or duplicate-only file cannot write.
+  accept = false;
+  await importBackup(file(incoming), store, 'merge');
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /1 deck/);
+  assert.match(confirmations[0], /1 versão/);
+  assert.match(confirmations[0], /1 duplicado/);
+  assert.equal(backend.writes, 0);
+  assert.equal(store.importing, false);
+  accept = true;
+  await importBackup(file({ decks: [cloneJson(original.decks[0])] }), store, 'merge');
+  assert.equal(confirmations.length, 1);
+  assert.equal(backend.writes, 0);
+  assert.match(notices.at(-1), /Nenhum deck novo/);
+  await importBackup(file(incoming), store, 'merge');
+  assert.equal(confirmations.length, 2);
+  assert.equal(backend.writes, 1);
+  assert.equal(reloads, 1);
+  const persisted = backend.persisted();
+  assert.deepEqual(persisted.decks.slice(0, 2), original.decks);
+  assert.deepEqual(persisted.settings, original.settings);
+  assert.deepEqual(persisted.priceQuotes, original.priceQuotes);
+  assert.equal(persisted.activeDeckId, original.activeDeckId);
+  assert.deepEqual(cloneJson(store.sessionSecrets), { myp: 'local-key', reef: 'local-reef' });
+  assert.equal(store.rememberSecrets, true);
+  assert.equal(recoveries, 0);
+
+  // A failed write/readback has uncertain outcome; block stale writes, and do
+  // not claim success or that unconfirmed data was durably preserved.
+  const fresh = new MiauDecksPlugin();
+  fresh.showStorageFailure = () => { recoveries++; };
+  await fresh.loadSettings();
+  backend.ignoreWrite = true;
+  const before = backend.persisted();
+  await importBackup(file({ decks: [{ id: 'extra', name: 'Extra', cards: [] }] }), fresh, 'merge');
+  assert.equal(fresh.storageFailed, true);
+  assert.equal(fresh.replacing, false);
+  assert.equal(recoveries, 1);
+  assert.equal(reloads, 1);
+  assert.deepEqual(backend.persisted(), before);
+});
+
+test('additive JSON import refuses stale local snapshot while planning a conflict copy', async () => {
+  const original = diskFixture();
+  const backend = storageFixture(original), notices = [];
+  let store, confirmations = 0;
+  const status = { replaceChildren() {}, createDiv(options) { notices.push(options.text); return { remove() {} }; } };
+  const { importBackup, MiauDecksPlugin } = unitEnvironment(undefined, {
+    chrome: { storage: { local: backend } },
+    crypto: { subtle: { async digest(...args) {
+      store.decks[0].name = 'Edição local concorrente';
+      store.saveQueue = Promise.resolve();
+      return webcrypto.subtle.digest(...args);
+    } } },
+    window: { addEventListener() {}, confirm() { confirmations++; return true; } },
+    document: { querySelectorAll: () => [], querySelector: () => status },
+    location: { reload() { assert.fail('must not reload'); } },
+    setTimeout() {},
+  });
+  store = new MiauDecksPlugin();
+  await store.loadSettings();
+  const bytes = Buffer.from(JSON.stringify({ decks: [{ id: 'one', name: 'Outra versão', cards: [] }] }));
+  await importBackup({ size: bytes.length, arrayBuffer: async () => Uint8Array.from(bytes).buffer }, store, 'merge');
+  assert.equal(confirmations, 0);
+  assert.equal(backend.writes, 0);
+  assert.deepEqual(backend.persisted(), original);
+  assert.equal(store.decks[0].name, 'Edição local concorrente');
+  assert.equal(store.importing, false);
+  assert.match(notices.at(-1), /dados locais foram preservados/);
+});
+
 test('preferred art round-trips without changing card identity or price, malformed art is rejected', async () => {
   const { artPreference, visualFaces, quoteKey, readBackup, validatePortableSnapshot } = unitEnvironment();
   const id = n => 'aaaaaaaa-aaaa-aaaa-aaaa-' + String(n).padStart(12, '0');
@@ -844,6 +1016,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await intercept(context, requests, allRequests);
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const appUrl = new URL('/app.html', worker.url()).href;
+    assert.equal(await worker.evaluate(()=>chrome.runtime.id),'cnbinjamhphejlildolmjigcnnhbogok');
     assert.equal(await worker.evaluate(() => chrome.storage.local.QUOTA_BYTES), 10485760);
     const fixtureData = {
       decks: [{ id: 'consent-fixture', name: 'Deck privado antes do aceite',
@@ -1136,9 +1309,29 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await click('Salvar');
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
 
+    // Real additive menu: importing a divergent version of this same ID must
+    // keep the renamed local deck, active selection, quote cache and key.
+    const beforeMerge=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const additive={...exported,decks:[...exported.decks,{id:'external-fixture-deck',name:'Deck externo do backup',cards:[]}]};
     await click('Ajustes');
     await backupSettings.getByRole('button',{name:'Importar backup',exact:true}).click();
-    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
+    const mergeChooser=page.waitForEvent('filechooser');
+    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · adicionar decks (manter atuais)',exact:true}).click();
+    page.once('dialog', dialog => dialog.accept());
+    await (await mergeChooser).setFiles({name:'merge.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(additive))});
+    await page.getByRole('option',{name:'Deck externo do backup',exact:true}).waitFor({state:'attached'});
+    const afterMerge=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterMerge.activeDeckId,beforeMerge.activeDeckId);
+    assert.deepEqual(afterMerge.decks.slice(0,beforeMerge.decks.length),beforeMerge.decks);
+    assert.deepEqual(afterMerge.settings,beforeMerge.settings);
+    assert.deepEqual(afterMerge.priceQuotes,beforeMerge.priceQuotes);
+    const mergedCopy=afterMerge.decks.find(deck=>deck.id.startsWith('backup-'));
+    assert.ok(mergedCopy&&mergedCopy.name.endsWith('(cópia do backup)'));
+    assert.deepEqual(mergedCopy.cards,exported.decks[0].cards);
+    await click('Ajustes');
+    assert.equal(await page.getByLabel('Token MYP Cards (opcional)',{exact:true}).inputValue(),'fixture-session-token');
+    await backupSettings.getByRole('button',{name:'Importar backup',exact:true}).click();
+    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · substituir biblioteca',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     const input = backupSettings.locator('input[aria-label="Arquivo backup JSON"]');
     await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
@@ -1563,7 +1756,7 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     await worker.evaluate(async()=>{
       await chrome.storage.local.set({
         'miau-decks-privacy': {version:2,accepted:true},
-        'miau-decks-data': {settings:{splitRatio:25},decks:[{id:'zoom-fixture',name:'Zoom sintético',cards:[{name:'Pilha A',count:2,board:'Main',owned:1,note:'Preservar'},{name:'Pilha D',count:1,board:'Main'}]}],activeDeckId:'zoom-fixture'},
+        'miau-decks-data': {settings:{maxSimilar:6,splitRatio:25},decks:[{id:'zoom-fixture',name:'Zoom sintético',cards:[{name:'Pilha A',count:2,board:'Main',owned:1,note:'Preservar'},{name:'Pilha D',count:1,board:'Main'}]}],activeDeckId:'zoom-fixture',priceQuotes:{},exchange:{quote:null,attemptedDay:''}},
       });
     });
     const page=await context.newPage();
