@@ -726,7 +726,7 @@ function looseCardSnapshot(card){
     const images=v=>v&&typeof v==='object'?Object.fromEntries(['small','normal','large'].map(k=>[k,artImage(v[k])])):undefined;
     const faces=Array.isArray(card.card_faces)?card.card_faces.filter(f=>f&&typeof f==='object').slice(0,2).map(f=>({name:text(f.name),printed_name:text(f.printed_name),type_line:text(f.type_line,240),mana_cost:text(f.mana_cost),oracle_text:text(f.oracle_text,4000),image_uris:images(f.image_uris)})):undefined;
     return {object:'card',id:card.id,oracle_id:uuid(card.oracle_id)?card.oracle_id:undefined,
-        name:card.name,printed_name:text(card.printed_name),mana_cost:text(card.mana_cost),
+        name:card.name,printed_name:text(card.printed_name),mana_cost:text(card.mana_cost),miauTokenParts:sourceTokenParts(card),
         type_line:text(card.type_line,240),oracle_text:typeof card.oracle_text==='string'?text(card.oracle_text,4000):undefined,
         image_uris:images(card.image_uris),card_faces:faces,set:text(card.set,20),set_name:text(card.set_name,120),
         collector_number:text(card.collector_number,30),tcgplayer_id:Number.isSafeInteger(card.tcgplayer_id)?card.tcgplayer_id:undefined,
@@ -819,6 +819,91 @@ class LooseCardSearchModal extends S.Modal {
         if(this.trigger?.isConnected)this.trigger.focus?.();else this.view.contentEl.querySelector('.miau-decks-loose-trigger')?.focus?.();
     }
 }
+// Derived tokens are catalogue metadata, never deck rows or backup entries.
+const TOKEN_CACHE_KEY='miau-decks-token-catalog-v1', TOKEN_SOURCE_LIMIT=600, TOKEN_CARD_LIMIT=300, TOKEN_BATCH_LIMIT=150, TOKEN_CACHE_MAX=1000000;
+const tokenSourceKey=card=>uuid(card?.oracle_id)&&uuid(card?.id)?card.oracle_id.toLowerCase()+'|'+card.id.toLowerCase():null;
+const validTokenSourceKey=key=>typeof key==='string'&&key.split('|').length===2&&key.split('|').every(uuid);
+function tokenAttemptAllowed(attempts,signature,manual=false){
+    const seen=attempts.has(signature);if(seen)attempts.delete(signature);
+    attempts.add(signature);while(attempts.size>48)attempts.delete(attempts.values().next().value);
+    return manual||!seen;
+}
+const tokenText=(value,max)=>typeof value==='string'&&value.trim()&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value)?value:'';
+function cleanTokenParts(value){
+    if(!Array.isArray(value)||value.length>64)return null;
+    const parts=new Map();
+    for(const part of value){
+        if(!part||!uuid(part.id)||!tokenText(part.name,200)||!tokenText(part.type_line,240))return null;
+        const id=part.id.toLowerCase();
+        parts.set(id,{id,name:part.name,type_line:part.type_line});
+    }
+    return [...parts.values()];
+}
+function sourceTokenParts(card){
+    if(card?.object!=='card'||!uuid(card.id)||!uuid(card.oracle_id))return null;
+    if(Object.hasOwn(card,'miauTokenParts'))return cleanTokenParts(card.miauTokenParts);
+    if(typeof card.type_line!=='string'||!(typeof card.oracle_text==='string'||Array.isArray(card.card_faces)))return null;
+    // Scryfall omits the optional all_parts field on unrelated full cards.
+    if(!Object.hasOwn(card,'all_parts'))return [];
+    if(!Array.isArray(card.all_parts)||card.all_parts.length>128||card.all_parts.some(p=>!p||typeof p.component!=='string'))return null;
+    return cleanTokenParts(card.all_parts.filter(p=>p.component==='token'));
+}
+function tokenCardSnapshot(card){
+    if(card?.object!=='card'||!uuid(card.id)||!tokenText(card.name,200)||!tokenText(card.type_line,240))return null;
+    const images=value=>Object.fromEntries(['small','normal','large'].map(k=>[k,artImage(value?.[k])]));
+    const oracle=value=>typeof value==='string'?value.slice(0,4000):'';
+    const faces=Array.isArray(card.card_faces)?card.card_faces.slice(0,2).map(f=>({name:tokenText(f?.name,200),type_line:tokenText(f?.type_line,240),oracle_text:oracle(f?.oracle_text),image_uris:images(f?.image_uris)})):[];
+    return {object:'card',id:card.id.toLowerCase(),name:card.name,type_line:card.type_line,oracle_text:oracle(card.oracle_text),image_uris:images(card.image_uris),card_faces:faces};
+}
+function readTokenCache(storage){
+    const result={sources:new Map(),cards:new Map()};
+    try{
+        const raw=storage.getItem(TOKEN_CACHE_KEY);if(!raw||raw.length>TOKEN_CACHE_MAX)return result;
+        const payload=JSON.parse(raw);
+        for(const item of (Array.isArray(payload.sources)?payload.sources:[]).slice(-TOKEN_SOURCE_LIMIT)){
+            if(!Array.isArray(item)||item.length!==2||!validTokenSourceKey(item[0]))continue;
+            const parts=cleanTokenParts(item[1]);if(parts!==null)result.sources.set(item[0],parts);
+        }
+        for(const item of (Array.isArray(payload.cards)?payload.cards:[]).slice(-TOKEN_CARD_LIMIT)){
+            const value=tokenCardSnapshot(item);if(value)result.cards.set(value.id,value);
+        }
+    }catch(_){}
+    return result;
+}
+function writeTokenCache(storage,cache){
+    while(cache.sources.size>TOKEN_SOURCE_LIMIT)cache.sources.delete(cache.sources.keys().next().value);
+    while(cache.cards.size>TOKEN_CARD_LIMIT)cache.cards.delete(cache.cards.keys().next().value);
+    try{
+        const encode=()=>JSON.stringify({sources:[...cache.sources],cards:[...cache.cards.values()]});
+        let raw=encode();
+        while(raw.length>TOKEN_CACHE_MAX&&cache.cards.size){cache.cards.delete(cache.cards.keys().next().value);raw=encode();}
+        while(raw.length>TOKEN_CACHE_MAX&&cache.sources.size){cache.sources.delete(cache.sources.keys().next().value);raw=encode();}
+        storage.setItem(TOKEN_CACHE_KEY,raw);
+    }catch(_){}
+}
+function derivedTokens(rows,catalog,metadata){
+    const result=new Map(),unknown=new Set();let changed=false;
+    for(const row of rows){
+        if(!['Main','Commander'].includes(row.board||'Main')||!Number.isSafeInteger(row.count)||row.count<1)continue;
+        const name=canon(row.name);if(!name||name.length>200)continue;
+        const source=exactCard(row,catalog),key=tokenSourceKey(source),parts=source?sourceTokenParts(source):null;
+        // Name is not a durable identity. Even if an earlier catalogue response
+        // was cached, a missing/unrelated/incomplete current source stays unknown.
+        // The previously proven token snapshots are reusable only after this
+        // source's exact Oracle+printing and its current related parts are proven.
+        if(!key||parts===null){unknown.add(row.name);continue;}
+        if(JSON.stringify(metadata.sources.get(key))!==JSON.stringify(parts)){
+            metadata.sources.delete(key);metadata.sources.set(key,parts);changed=true;
+        }
+        const known=metadata.sources.get(key);
+        for(const part of known){
+            if(!result.has(part.id))result.set(part.id,{...part,sources:new Set()});
+            result.get(part.id).sources.add(row.name);
+        }
+    }
+    return {tokens:[...result.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id)),unknown:[...unknown],changed};
+}
+
 class MiauDecksView extends obsidian_1.ItemView {
     constructor(leaf, plugin) {
         super(leaf);
@@ -834,15 +919,17 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.plugin = plugin;
         this.looseCache=new Map();this.loosePending=new Map();this.looseSearchModal=null;
         this.bulkSelection=null;this.bulkRemovalModal=null;
+        this.tokenMetadata=readTokenCache(window.localStorage);this.tokenBusy=false;this.tokenAttemptSignatures=new Set();this.tokenModal=null;this.tokenClosed=false;
     }
 // @obsidian begin
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Miau Decks'; }
 // @obsidian end
-    async onOpen() { this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
-    async onClose() { this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.bulkRemovalModal?.close();this.bulkSelection=null;this.contentEl.empty(); }
+    async onOpen() { this.tokenClosed=false;this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
+    async onClose() { this.tokenClosed=true;this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.bulkRemovalModal?.close();this.bulkSelection=null;this.tokenModal?.close();this.contentEl.empty(); }
     render({preserveScroll=true}={}) {
         if(this.artPicker&&!this.artPicker.selectionCurrent())this.closeArtPicker();
+        if(this.tokenModal&&(this.tokenModal.tokenDeck!==this.deck||!this.tokensForDeck().tokens.some(t=>t.id===this.tokenModal.tokenId)))this.tokenModal.close();
         if(this.bulkSelection&&!this.bulkCurrent())this.bulkSelection=null;
         const previous = preserveScroll ? this.contentEl.querySelector('.miau-decks-list')?.scrollTop || 0 : 0;
         const previousX=preserveScroll ? this.contentEl.querySelector('.miau-decks-list')?.scrollLeft || 0 : 0;
@@ -916,6 +1003,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.renderList(list);
         this.renderDetail(detail); list.scrollTop=previous;list.scrollLeft=previousX;detail.scrollTop=detailScroll;
         this.updateBulkSelectionUI();
+        void this.refreshTokens(false);
     }
     setupSplitter(main,divider){
         let ratio=clampSplit(this.plugin.settings.splitRatio),drag=null;
@@ -1194,7 +1282,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         // The pane width, rather than the window width, sets card size.
         // A minimum card width keeps the type columns readable; more types
         // can still overflow horizontally without splitting a category.
-        if(pile)root.style.setProperty('--miau-pile-columns',String(Math.max(1,[...groups.values()].filter(cards=>cards.length).length+(!groups.get('Considering').length?1:0))));
+        if(pile)root.style.setProperty('--miau-pile-columns',String(Math.max(1,[...groups.values()].filter(cards=>cards.length).length+(!groups.get('Considering').length?1:0)+1)));
         else root.style.removeProperty('--miau-pile-columns');
         for (const [label, cards] of groups) {
             if (!cards.length&&label!=='Considering') continue;
@@ -1224,8 +1312,102 @@ class MiauDecksView extends obsidian_1.ItemView {
                 for(const card of cards)this.renderCardTile(grid,card,false,eligible(card));
             }
         }
+        this.renderTokens(content);
         if (!this.deck.length) content.createDiv({ cls: 'miau-decks-empty', text: 'Importe um deck para começar.' });
         else if (![...groups.values()].some(x=>x.length)) content.createDiv({cls:'miau-decks-empty',text:'Nenhuma carta neste filtro.'});
+    }
+    tokensForDeck(){
+        const inventory=derivedTokens(this.deck,this.cache,this.tokenMetadata);
+        if(inventory.changed)writeTokenCache(window.localStorage,this.tokenMetadata);
+        return inventory;
+    }
+    renderTokens(root){
+        const {tokens,unknown}=this.tokensForDeck();
+        const section=root.createDiv({cls:'miau-decks-section miau-decks-token-section',attr:{'data-category':'Tokens'}});
+        const header=section.createEl('button',{cls:'miau-decks-section-header',attr:{type:'button','aria-expanded':String(window.localStorage.getItem('miau-decks-collapse-Tokens')!=='closed')}});
+        const open=window.localStorage.getItem('miau-decks-collapse-Tokens')!=='closed';
+        const caret=header.createSpan({cls:'miau-decks-section-caret',text:open?'▾':'▸'});
+        header.createSpan({cls:'miau-decks-section-title',text:'Tokens ('+tokens.length+')'});
+        const body=section.createDiv({cls:'miau-decks-section-body'});
+        body.toggleClass('is-collapsed',!open);
+        header.onclick=()=>{const next=body.hasClass('is-collapsed');body.toggleClass('is-collapsed',!next);caret.setText(next?'▾':'▸');header.setAttribute('aria-expanded',String(next));window.localStorage.setItem('miau-decks-collapse-Tokens',next?'open':'closed');};
+        body.createEl('small',{text:'Derivados das cartas do deck ativo. Não contam como cartas do deck nem indicam quantidades produzidas.'});
+        const missing=tokens.filter(t=>!this.tokenMetadata.cards.has(t.id)).length;
+        if(unknown.length||missing)body.createDiv({cls:'miau-decks-token-status',text:[unknown.length?unknown.length+' carta(s) ainda não verificadas.':'',missing?missing+' ficha(s) de token ainda não carregadas.':''].filter(Boolean).join(' ')});
+        if(!tokens.length&&!unknown.length)body.createDiv({cls:'miau-decks-empty',text:'Nenhum token relacionado encontrado no catálogo.'});
+        const refresh=body.createEl('button',{cls:'miau-decks-token-refresh',text:'Atualizar tokens',attr:{type:'button'}});refresh.disabled=this.tokenBusy||!this.deck.length;refresh.onclick=()=>{void this.refreshTokens(true);};
+        const grid=body.createDiv({cls:'miau-decks-card-grid miau-decks-token-grid'});
+        for(const item of tokens){
+            const snapshot=this.tokenMetadata.cards.get(item.id);
+            const tile=grid.createEl('button',{cls:'miau-decks-token-tile',attr:{type:'button','aria-label':'Detalhes do token '+item.name}});
+            const image=snapshot?.image_uris?.small||snapshot?.card_faces?.[0]?.image_uris?.small;
+            if(image)tile.createEl('img',{attr:{src:image,alt:item.name,loading:'lazy',referrerpolicy:'no-referrer'}});
+            tile.createSpan({text:item.name});tile.createEl('small',{text:'Gerado por: '+[...item.sources].join(', ')});
+            tile.onclick=()=>this.openTokenDetails(item.id);
+        }
+    }
+    openTokenDetails(id){
+        const item=this.tokensForDeck().tokens.find(t=>t.id===id);if(!item)return;
+        this.tokenModal?.close();const modal=new S.Modal(this.app);this.tokenModal=modal;modal.tokenDeck=this.deck;modal.tokenId=id;
+        modal.onOpen=()=>{
+            modal.contentEl.empty();modal.contentEl.createEl('h2',{text:item.name});
+            const card=this.tokenMetadata.cards.get(id);
+            if(card){
+                const faces=card.card_faces?.length?card.card_faces:[card];
+                for(const face of faces){
+                    const image=face.image_uris?.normal||face.image_uris?.small;
+                    if(image)modal.contentEl.createEl('img',{cls:'miau-decks-token-detail-art',attr:{src:image,alt:face.name||item.name,referrerpolicy:'no-referrer'}});
+                    modal.contentEl.createEl('p',{text:face.type_line||item.type_line});
+                    if(face.oracle_text)modal.contentEl.createEl('p',{cls:'miau-decks-oracle',text:face.oracle_text});
+                }
+            }else modal.contentEl.createEl('p',{text:item.type_line+' · Ficha ainda não carregada.'});
+            modal.contentEl.createEl('p',{text:'Gerado por: '+[...item.sources].join(', ')});
+            modal.contentEl.createEl('button',{text:'Fechar',attr:{type:'button'}}).onclick=()=>modal.close();
+        };
+        modal.onClose=()=>{modal.contentEl.empty();if(this.tokenModal===modal)this.tokenModal=null;};
+        modal.open();
+    }
+    async refreshTokens(manual=false){
+        if(this.tokenClosed||this.tokenBusy||!this.deck.length)return;
+        const deck=this.deck,inventory=this.tokensForDeck(),ids=inventory.tokens.map(t=>t.id);
+        const signature=JSON.stringify([deck.filter(r=>['Main','Commander'].includes(r.board||'Main')).map(r=>canon(r.name)).sort(),ids]);
+        if(!tokenAttemptAllowed(this.tokenAttemptSignatures,signature,manual))return;
+        const missing=ids.filter(id=>!this.tokenMetadata.cards.has(id));
+        if(!manual&&!missing.length)return;
+        this.tokenBusy=true;
+        const refresh=this.contentEl.querySelector('.miau-decks-token-refresh');if(refresh)refresh.disabled=true;
+        try{
+            // Only explicit refresh queries missing producing cards; regular
+            // enrichment already supplies full cards via the existing catalog.
+            if(manual){
+                const activeNames=deck.filter(r=>['Main','Commander'].includes(r.board||'Main')).map(r=>r.name);
+                const names=[...new Set([...inventory.unknown,...activeNames])].slice(0,TOKEN_BATCH_LIMIT);
+                for(let i=0;i<names.length&&this.deck===deck;i+=75){
+                    const batch=names.slice(i,i+75),data=await this.scry({url:API+'/cards/collection',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiers:batch.map(name=>({name}))})});
+                    if(this.deck!==deck)break;
+                    for(const c of Array.isArray(data?.data)?data.data:[]){
+                        for(const name of batch)if(cardAliases(c).includes(canon(name))&&sourceTokenParts(c)!==null)this.cache.set(canon(name),c);
+                    }
+                }
+            }
+            if(this.deck!==deck)return;
+            const wanted=this.tokensForDeck().tokens.map(t=>t.id).filter(id=>!this.tokenMetadata.cards.has(id)).slice(0,TOKEN_BATCH_LIMIT);
+            for(let i=0;i<wanted.length&&this.deck===deck;i+=75){
+                const batch=wanted.slice(i,i+75),data=await this.scry({url:API+'/cards/collection',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifiers:batch.map(id=>({id}))})});
+                if(this.deck!==deck)break;
+                for(const c of Array.isArray(data?.data)?data.data:[]){
+                    const card=tokenCardSnapshot(c);if(card&&batch.includes(card.id))this.tokenMetadata.cards.set(card.id,card);
+                }
+                writeTokenCache(window.localStorage,this.tokenMetadata);
+            }
+        }catch(_){/* Keep proven links and show missing state; no retry loop. */}
+        finally{
+            this.tokenBusy=false;
+            if(!this.tokenClosed&&this.deck===deck&&this.contentEl.isConnected!==false){
+                const now=this.tokensForDeck();tokenAttemptAllowed(this.tokenAttemptSignatures,JSON.stringify([deck.filter(r=>['Main','Commander'].includes(r.board||'Main')).map(r=>canon(r.name)).sort(),now.tokens.map(t=>t.id)]),true);
+                this.refreshListPresentation();
+            }else if(!this.tokenClosed&&this.contentEl.isConnected!==false)void this.refreshTokens(false);
+        }
     }
     displayCategory(card) {
         if (card.board === 'Considering') return 'Considering';

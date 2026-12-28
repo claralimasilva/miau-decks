@@ -1183,8 +1183,17 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.ok(Math.abs((b.top-a.top)-step)<2,'constant narrow exposed strip');
     assert.equal(await stack.locator('.miau-decks-stack-card>.miau-decks-grid-qty').count(),1);
     assert.ok(await first.locator('.miau-decks-grid-qty').isVisible());
-    const groupRects=await page.locator('.miau-decks-section').evaluateAll(sections=>sections.map(section=>{const r=section.getBoundingClientRect();return {x:r.x,top:r.top,kind:section.dataset.category,stacks:section.querySelectorAll('.miau-decks-card-pile').length};}));
-    assert.equal(new Set(groupRects.map(r=>r.kind)).size,groupRects.length);assert.ok(groupRects.every(r=>r.stacks===1));assert.ok(groupRects.every((r,i)=>i===0||r.x>groupRects[i-1].x&&Math.abs(r.top-groupRects[i-1].top)<2),'single horizontal category columns');
+    // Derived tokens are a separate read-only grid in both display modes.
+    // Keep the pile geometry assertions on editable deck categories only.
+    const tokenSection=page.locator('.miau-decks-section.miau-decks-token-section[data-category="Tokens"]');
+    const assertReadOnlyTokens=async()=>{
+      assert.equal(await tokenSection.count(),1);
+      assert.equal(await tokenSection.locator('.miau-decks-card-pile,.miau-decks-stack-card,.miau-decks-card-tile').count(),0);
+      assert.equal(await tokenSection.locator('input,select,textarea,button:not(.miau-decks-section-header):not(.miau-decks-token-refresh):not(.miau-decks-token-tile)').count(),0);
+    };
+    await assertReadOnlyTokens();
+    const groupRects=await page.locator('.miau-decks-section:not(.miau-decks-token-section)').evaluateAll(sections=>sections.map(section=>{const r=section.getBoundingClientRect();return {x:r.x,top:r.top,kind:section.dataset.category,stacks:section.querySelectorAll('.miau-decks-card-pile').length};}));
+    assert.ok(groupRects.length>0);assert.equal(new Set(groupRects.map(r=>r.kind)).size,groupRects.length);assert.ok(groupRects.every(r=>r.stacks===1));assert.ok(groupRects.every((r,i)=>i===0||r.x>groupRects[i-1].x&&Math.abs(r.top-groupRects[i-1].top)<2),'single horizontal category columns');
     const scroll=await page.locator('.miau-decks-list').evaluate(el=>{const main=el.closest('.miau-decks-main'),old=main.style.getPropertyValue('--miau-split'),tile=el.querySelector('.miau-decks-stack-card');main.style.setProperty('--miau-split','25%');const r={overflowX:getComputedStyle(el).overflowX,overflowY:getComputedStyle(el).overflowY,client:el.clientWidth,width:el.scrollWidth,narrow:tile.offsetWidth};el.scrollLeft=el.scrollWidth;r.moved=el.scrollLeft;main.style.setProperty('--miau-split','75%');r.wide=tile.offsetWidth;r.same=tile===el.querySelector('.miau-decks-stack-card');el.scrollLeft=0;if(old)main.style.setProperty('--miau-split',old);else main.style.removeProperty('--miau-split');return r;});
     assert.equal(scroll.overflowX,'auto');assert.equal(scroll.overflowY,'auto');assert.ok(scroll.width>scroll.client&&scroll.moved>0,'narrow split pane scrolls across categories');
     assert.ok(scroll.wide>scroll.narrow,'cards grow when the left pane gains space');assert.ok(scroll.same,'resizing does not rebuild the card node');
@@ -1229,6 +1238,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await pilePreview.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     await pilePreview.getByRole('button',{name:'Fechar visualização',exact:true}).click();
     await click('Grade');assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),6);
+    await assertReadOnlyTokens();
     assert.deepEqual(requests,['fixture-session-token']);
     const beforeBulk=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await page.getByRole('button',{name:'Pilha A',exact:true}).click({modifiers:['Control']});
