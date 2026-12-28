@@ -1,10 +1,49 @@
-# Miau Decks 0.3.20
+# Miau Decks 0.3.25
 
 **Desenvolvido por: Clara Cavalcante**
 
+## Versão 0.3.25
+
+- A seção **Em avaliação** recebe rótulos e ações em português. Backups e dados existentes continuam compatíveis.
+
+## Versão 0.3.24
+
+- Seção **Em avaliação** para cartas em avaliação, separada do deck ativo e da análise. Adicione pela busca ou sugestões, mova para o deck com validação ou remova; a lista é salva no dispositivo e nos backups.
+- Conta Miau permanece desativada.
+
+## Versão 0.3.23
+
+- A Pilha se adapta à largura disponível ao redimensionar o painel, mantendo uma coluna por tipo de carta e o destaque ao passar o mouse.
+- O quadro **Comandante e lacunas** tem rolagem própria. Moeda, valor máximo e informações de câmbio aparecem apenas ao marcar **Limitar preço**; desmarcar preserva os ajustes para uso futuro.
+- Botão de comentário quadrado arredondado; **Marcar que tenho** em lilás e **Tenho a carta** com marca de confirmação e cor roxa.
+- O link **Ver na LigaMagic** fica no fim da barra de ações da carta ampliada. Na extensão, **Ajustes** é acessível pelo ícone de engrenagem.
+- Sem alterações nas permissões, formatos de backup ou sincronização.
+
+## Versão 0.3.22
+
+- **Biblioteca:** Grade ou Pilha com uma coluna por tipo de carta, títulos visíveis e densidade ajustável. Comandante e Sideboard ficam separados.
+- **Remoção em lote:** ative Selecionar cartas, marque as fichas do deck principal e escolha remover uma cópia de cada ou todas as selecionadas. A confirmação mostra os nomes e as quantidades e protege comandante e Sideboard.
+- **Análise do deck:** a opção Recomendadas para este deck leva em conta as funções conhecidas do comandante e a composição local do deck. As sugestões explicam os critérios; não são metas obrigatórias nem uma garantia de sinergia.
+- **Cartas avulsas e detalhes:** Outras artes também pode abrir na busca avulsa e nas ampliações que oferecem essa ação. Sem uma ficha do deck, a comparação é temporária e não salva uma preferência ou altera preços. O contador de cartas parecidas acompanha o número de resultados exibidos.
+- **Preços:** o MYP Cards aceita também caminhos de produto válidos em /outros, quando a própria cotação identifica a carta. Sem prova do produto, mantém o catálogo e a opção de copiar o nome. O link LigaMagic abre a ficha por nome. Não há consulta adicional ao abrir um link.
+- **Backups na extensão:** Exportar backup e Importar backup voltam a Ajustes, com opções TXT e JSON. O botão Importar deck continua no topo e aceita anexos TXT.
+- Ajustes visuais de cores, ícones e legibilidade. Os decks continuam locais; esta versão não ativa Conta Miau nem sincronização entre plataformas.
+
+## Versão 0.3.21
+
+- Busca de cartas avulsas, comparação de impressões em grade e ampliação em popup, com cópia da arte em PNG.
+- Visualização Grade/Pilha, categorias de funções automáticas ampliadas, remoção e troca de cartas com confirmação, inclusive inclusão pela busca avulsa.
+- Links de carta nos quadros MYP Cards e LigaMagic, preservando cotações; melhorias de foco/fechamento e destaque da busca de melhorias.
+- Exportação/importação TXT e JSON no cabeçalho da extensão, com anexo TXT pelo botão Importar deck e proteção dos decks existentes. TXT não inclui informações adicionais do backup.
+- Mesmo plugin, extensão, identidade de listagem e permissões; sem ativar sincronização.
+
 ## Versão 0.3.20
 
-A edição estável do Miau Decks mantém o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
+A edição anterior do Miau Decks manteve o gerenciador compartilhado pelo plugin Obsidian e pela [extensão Chrome/Brave](extension/README.md). A arte alternativa é escolhida em um popup com setas, com confirmação explícita e opção de restaurar a arte original. A cotação da carta continua ligada à impressão original; as fontes MYP Cards e LigaMagic aparecem em quadros compactos. A extensão mantém o armazenamento local e a mesma listagem da loja, sem novas permissões ou mudanças no uso de dados.
+
+## Procurar cartas avulsas
+
+Use o botão **Procurar cartas avulsas**, no topo, para buscar por nome no Scryfall sem depender de um deck ativo. Confirme a busca pelo botão ou Enter, escolha um dos resultados e abra a ficha, arte ampliada e preços das fontes existentes. Use Outras artes na ficha avulsa para comparar impressões sem gravar preferência no deck; a arte selecionada para visualização não muda a impressão nem o preço. A pesquisa e a abertura da ficha não adicionam cartas nem criam decks; a inclusão ou troca exige ação e confirmação separadas. Abrir a ficha não consulta preços. A pesquisa usa até 24 resultados da primeira página (refine o nome se necessário), cache local de sessão e o mesmo limite de requisições Scryfall. Fechar a janela descarta a seleção; uma resposta já solicitada pode terminar sem mudar o painel.
 
 ## Importação e serviços de rede (0.3.17)
 
@@ -121,6 +160,36 @@ A atestação identifica a origem e a integridade dos bytes produzidos; não é 
 O código original do plugin usa a licença [GPL-3.0-only](LICENSE), escolhida pela autora Clara Cavalcante. As dependências de desenvolvimento mantêm suas próprias licenças. Magic: The Gathering, nomes de cartas, textos Oracle, artes de cartas e marcas pertencem aos respectivos titulares; não são licenciados pela GPL deste plugin. Miau Decks é um projeto independente, não afiliado a Wizards of the Coast, Obsidian ou aos serviços externos citados.
 
 ### Artes da carta
-Na ficha de uma carta do deck, use **Outras artes** para consultar as impressões da mesma identidade Oracle no Scryfall. A preferência é visual, por carta e deck; não altera a impressão consultada para preços, a quantidade ou as funções. Use as setas laterais, o teclado ou deslize a prévia para navegar. **Usar arte** confirma somente a imagem visual, **Voltar à arte original** restaura a imagem da impressão original e **Cancelar** fecha sem modificar a preferência. As consultas de novas impressões são feitas somente ao abrir o seletor ou avançar além das artes já carregadas (até cinco páginas). Na escolha de uma troca, as miniaturas e a ampliação usam as imagens já conhecidas, inclusive a arte preferida.
+Na ficha de uma carta do deck, use **Outras artes** para consultar as impressões da mesma identidade Oracle no Scryfall. A preferência é visual, por carta e deck; não altera a impressão consultada para preços, a quantidade ou as funções. A grade mostra miniaturas das impressões; clique em uma para abrir a comparação ampliada, lado a lado com a arte em uso. **Usar esta arte** confirma somente a imagem visual, **Voltar à arte original** restaura a imagem da impressão original e **Cancelar** retorna à grade ou fecha a busca sem modificar a preferência. As consultas de novas impressões acontecem somente ao abrir o seletor ou usar **Mostrar mais artes** após as miniaturas já carregadas (até cinco páginas). Na escolha de uma troca, as miniaturas e a ampliação usam as imagens já conhecidas, inclusive a arte preferida.
 
-A preparação da Conta Miau compartilhada está descrita em [Conta Miau e sincronização v1](docs/conta-miau-decks-v1.md).
+Para copiar a imagem exibida de uma carta, clique nela com o botão direito ou mantenha o toque e escolha **Copiar imagem da carta**. Na ampliação também há o botão **Copiar imagem**. O aplicativo tenta copiar a arte selecionada como PNG, sem copiar a URL ou alterar o deck. A função depende do suporte do dispositivo à área de transferência de imagens e do acesso autorizado à imagem; se indisponível, informa a falha.
+
+### Funções automáticas ampliadas e compatibilidade
+A análise e as sugestões calculam também Evasão, Controle de combate, Fortalecimento, Cópia e duplicação, Jogar cartas adversárias e Seleção a partir do texto Oracle já disponível. São aproximações, não avaliações definitivas. A declaração literal de vitória, inclusive condicional, indica finalização; Stax permanece manual. Fortalecimento inclui habilidades explícitas Exalted e Prowess. Dano direcionado pode cumprir remoção e dano direto ao mesmo tempo; referência a dano apenas no gatilho não é remoção. Seleção inclui escolha explícita dentre cartas do topo, sem tratar isso como compra. Uma lista manual existente, inclusive vazia, continua substituindo as sugestões automáticas.
+
+Nesta primeira etapa, os seis IDs novos são apenas calculados e exibidos; não são gravados em `functions` nem aceitos em backups v1. Essas categorias informam que edição e arraste estão indisponíveis. Isso evita perda ou rejeição ao alternar versões antigas do plugin/extensão, que respectivamente filtravam valores desconhecidos em certas operações ou rejeitavam o backup.
+
+Para ativar edição manual futura: coordenar leitores/escritores dos dois hosts, Miaugic e contrato Conta Miau/SDK antes de mudar o formato; definir um envelope/armazenamento v2 com enum versionado e revisão, manter v1 íntegro durante a migração, validar round-trip de ausência/lista vazia/lista manual e IDs novos, bloquear escrita de cliente antigo antes de qualquer conversão, rejeitar downgrade e nunca exportar uma projeção v1 que omita funções silenciosamente. Como o plugin antigo pode abrir diretamente seu arquivo de dados, não se deve depender só de validação em cliente atualizado: separar o armazenamento v2 do local v1 ou estabelecer uma barreira efetiva de versão anterior à gravação. Nenhuma sincronização foi ativada; o formato v1 permanece inalterado.
+
+Nos quadros de preços, os títulos dos provedores são links externos. MYP Cards abre a página do produto somente quando a cotação contém uma linha de carta identificada pelo nome, edição e ID comercial, e um caminho de produto HTTPS verificado estruturalmente. Quando a cotação é de outra edição, a ação informa isso; a escolha de arte não muda a edição de preço. Em cache antigo sem prova de linha, ou link ausente/inválido, o MYP abre o catálogo oficial e permite copiar o nome para procurar manualmente. LigaMagic abre a ficha da carta pelo nome oficial no formato de link informado pela Clara (`view=cards/card`, `show=1`, `card`); não é um link para uma impressão específica, e o site pode bloquear acesso. Abrir links/cópia não chama API nem usa créditos. Preços antigos continuam intactos; a prova opcional do link da linha é perdida em leitores antigos, que não invalidam a cotação.
+
+Na seleção de troca, toque na miniatura para abrir a carta em um popup de ampliação. Selecionar a carta que sai e confirmar a troca permanecem ações separadas. A ficha e os popups de cartas também têm o link Ver na LigaMagic pelo nome da carta, sem consultar preços.
+
+A barra da biblioteca permite alternar **Grade** (padrão) e **Pilha**. Cada seção mantém os tipos, comandante e Sideboard separados; a pilha mostra títulos, quantidade, coleção e comentários, em uma coluna por tipo, com três densidades. Toque em uma carta para ampliar e use **Ver ficha** para as ações habituais. A escolha e a densidade ficam no armazenamento local da interface, fora dos dados e backups do deck; a alteração de visualização não consulta APIs.
+
+Para retirar uma carta, use **Remover do deck** na ficha ou no menu do botão direito. A confirmação informa o deck, a seção e a quantidade, e permite remover uma cópia ou todas. Comandantes exigem desmarcação explícita primeiro. A remoção reduz apenas o registro escolhido, ajusta o número na coleção ao limite restante e não altera outras cartas, preços ou anotações. **Desfazer última alteração** restaura a lista anterior enquanto ela ainda corresponder à revisão esperada nesta sessão.
+
+Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao deck** prepara uma inclusão confirmada; com 100 cartas, oferece a escolha do que sai. **Trocar por outra carta** permite a mesma revisão mesmo abaixo de 100. Só cartas com identidade e legalidade confirmadas nos metadados retornados podem entrar; uma carta já existente no deck ou Sideboard não é duplicada, e comandantes não podem sair numa troca. Nenhuma transferência ou consulta de preço acontece apenas ao procurar ou ampliar uma carta.
+
+Na extensão, **Exportar backup** e **Importar backup** em Ajustes abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander, Sideboard e Considering); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
+
+### Em avaliação
+
+Cada deck tem uma seção **Em avaliação** para avaliar cartas sem incluí-las no total de cartas, funções, curva de mana ou coleção do deck ativo. Em cartas avulsas, similares e melhorias, use **Guardar para avaliar**; na ficha da candidata, use **Mover para o deck**. A inclusão real mantém as verificações de comandante, identidade de cor, duplicidade e confirmação de troca se o deck estiver cheio. Anotações, propriedade e arte da candidata são preservadas. A seção é salva localmente e incluída nos backups compatíveis (TXT lista somente nomes e quantidades; JSON mantém metadados). Para compatibilidade, o cabeçalho TXT e a categoria JSON continuam com o nome técnico `Considering`; a interface exibe Em avaliação. Nenhuma sincronização de Conta Miau foi ativada.
+
+### Tokens automáticos (candidato)
+A seção **Tokens** deriva as fichas relacionadas pelo componente `token` de `all_parts` do catálogo Scryfall das cartas do deck ativo e comandante, identificadas pelo ID exato. Exibe a arte quando disponível e as cartas relacionadas; não estima quantidade de fichas geradas, não inclui reserva/Em avaliação, não acrescenta cards ao deck, coleção, análise, preços, Conta Miau ou backup. Remover a última carta relacionada retira a ficha da seção. A seção não altera por filtro de coleção. Metadados públicos ficam em cache local limitado separado do backup. A resolução de fichas usa o endpoint de coleção já existente em lotes até 75, no máximo 150 IDs por ação. Cartas ainda não verificadas ou fichas indisponíveis são informadas; Atualizar tokens consulta explicitamente até 150 cartas do deck ativo e as fichas faltantes, sem consultar preços. Sem alteração de permissões, nenhuma sincronização ativada.
+
+As relações são indexadas por Oracle e impressão confirmados, nunca só pelo nome. Se os dados atuais estiverem ausentes, inválidos ou divergentes, a carta permanece não verificada; fichas previamente carregadas só são reaproveitadas quando a relação atual estiver comprovada. Tentativas automáticas são limitadas por assinatura de deck durante a sessão, sem repetir ao alternar entre decks; o botão permite nova consulta explícita.
+
+A preparação da Conta Miau está descrita em [Conta Miau e sincronização](docs/conta-miau-decks-v2-preparacao.md).

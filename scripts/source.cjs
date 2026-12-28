@@ -10,7 +10,8 @@ function deckSource(source, obsidian) {
 }
 
 function bundledSource(read, obsidian) {
-  return ['"use strict";', read('deck-sync.js'), deckSource(read('miau-account.js').toString(), obsidian),
+  return ['"use strict";', read('deck-sync.js'), read('deck-sync-v2.js'),
+    read('deck-editor-sync.js'), deckSource(read('miau-account.js').toString(), obsidian),
     deckSource(read('plugin.js').toString(), obsidian)].join('\n');
 }
 

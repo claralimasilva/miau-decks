@@ -362,5 +362,5 @@ const DeckSync = (() => {
         });
     }
 
-    return { connect, createJournal, identifyLocal, projectLocal, validatePortable, isId: id };
+    return { connect, createJournal, identifyLocal, projectLocal, validatePortable, isId: id, sameDeck, diff };
 })();

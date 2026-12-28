@@ -1,5 +1,7 @@
 # Conta Miau no Obsidian e no Chromium
 
+Registro histórico do candidato v1. O [diário ativo no código dos editores usa apenas o contrato v2](conta-miau-decks-v2-preparacao.md).
+
 A primeira etapa inclui o cliente OAuth e o sincronizador v1 compartilhados. Em Ajustes, as duas plataformas indicam que a Conta Miau está indisponível nesta versão. A biblioteca local continua acessível. Os builds distribuíveis têm a configuração de Conta Miau vazia e não iniciam login, migração nem tráfego para um serviço de decks.
 
 ## Autenticação e armazenamento

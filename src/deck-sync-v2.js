@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Contract boundary for the future schema-2 journal. Not bundled or activated.
+// Contract boundary for schema 2. Network activation is gated by the host.
 // SDK 36f383a322e05eb00cbe9d164044650dc893f333.
 const DeckSyncV2 = (() => {
     'use strict';
@@ -235,7 +235,7 @@ const DeckSyncV2 = (() => {
         return { ...envelope(snapshot), cursor, limit };
     }
 
-    function validatePullPage(snapshot, request, page) {
+    function validatePullPage(snapshot, request, page, previousChanges = []) {
         verifyScope(snapshot, request);
         need(fields(request, 'schema', 'generation', 'consentEpoch', 'cursor', 'limit'));
         pullRequest(snapshot, request.cursor, request.limit);
@@ -249,6 +249,12 @@ const DeckSyncV2 = (() => {
         // atomically replacing data and moving the cursor.
         const decks = new Map();
         const rowOwners = new Map();
+        for (const change of previousChanges) {
+            const active = new Set(change.deck?.rows.map(row => row.id));
+            const removed = new Set(change.rowTombstones);
+            decks.set(change.deckId, { revision: change.revision, deleted: change.deleted, removed, active });
+            for (const rowId of [...active, ...removed]) rowOwners.set(rowId, change.deckId);
+        }
         for (const change of page.changes) {
             need(fields(change, 'cursor', 'deckId', 'revision', 'deleted', 'deck', 'rowTombstones') &&
                 revision(change.cursor) && BigInt(change.cursor) > BigInt(cursor) && id(change.deckId) &&

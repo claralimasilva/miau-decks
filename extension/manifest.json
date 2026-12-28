@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "Miau Decks",
   "description": "Gerenciador visual de decks de Magic: The Gathering.",
-  "version": "0.3.20",
+  "version": "0.3.27",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAho8fXHQQGr/F0JLyEvNjITmlEkVIsOwbL3OcocHvkCnMmSTzi8//c9mLkBEDoeXeo+yv3HC4IRzt6lKkNzz3L6rXNEbJ6bUK9KSCgzJ4felMfUTlrzp0o3dSIvQNd1h2jAe2/HGWp0igZpjhIVh7U8IUI4ldEn8BsFJdidu+KHTIa6aXQnO6+Xslw6pUKGIGhJz+Go7VVpKVyUwpR6Rp94gn9L96bsQBAducyNf1ss1QPdriFbgIcCV0qgLPjyaoHfxaFGZQ2dlKu6jfdPELgks+6mScmExIuYeWMusMM4ABbNQcc78ZZMkDstnZOIPOCHMPvZb3FY9rBgR7mG7wQwIDAQAB",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon16.png",

@@ -33,7 +33,7 @@ try {
     fs.copyFileSync(path.join(root, 'src', sourceName), path.join(work, 'src', sourceName));
     fs.copyFileSync(path.join(root, output), path.join(work, output));
   }
-  for (const name of ['deck-sync.js', 'miau-account.js']) {
+  for (const name of ['deck-sync.js', 'deck-sync-v2.js', 'deck-editor-sync.js', 'miau-account.js']) {
     fs.copyFileSync(path.join(root, 'src', name), path.join(work, 'src', name));
   }
   cleanGenerated(work);

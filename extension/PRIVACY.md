@@ -1,6 +1,6 @@
 # Política de privacidade do Miau Decks para Chrome e Brave
 
-Versão 1 · Miau Decks. Desenvolvido por Clara Cavalcante.
+Versão 2 · Miau Decks. Desenvolvido por Clara Cavalcante.
 
 ### Dados e armazenamento local
 
@@ -14,9 +14,9 @@ Os provedores podem receber o endereço IP e dados técnicos de conexão e aplic
 
 ### Chaves e controle dos dados
 
-As chaves opcionais ficam na memória da sessão do navegador, sem persistência no armazenamento de decks. São eliminadas ao encerrar o navegador ou recarregar a extensão; também podem ser removidas em Ajustes, esvaziando e salvando o campo correspondente. Elas não fazem parte do backup.
+As chaves opcionais ficam, por padrão, na sessão do navegador e são eliminadas ao encerrar o navegador ou recarregar a extensão. Em Ajustes, você pode escolher Guardar chaves neste navegador. Nesse caso, ficam em um registro local separado dos decks, no mesmo perfil e identidade da extensão, e sobrevivem a reinícios e atualizações. Esse armazenamento não é um cofre criptografado. A qualquer momento, esvazie o campo correspondente e salve para apagar a chave, ou desmarque a opção e salve para voltar ao modo de sessão. As chaves ficam fora dos backups e não são sincronizadas. Desinstalar a extensão ou mudar sua identidade/perfil pode eliminar ou tornar inacessíveis os dados anteriores.
 
-Você pode exportar um JSON em Ajustes, importar uma cópia local com confirmação para substituir os dados existentes ou remover a extensão para apagar os dados mantidos por ela. Os arquivos que você exporta ficam sob seu controle e não são enviados a um servidor da extensão. Os dados permanecem no perfil até exclusão, substituição ou desinstalação. Para respeitar o limite local do navegador sem permissões de armazenamento ilimitado, o JSON dos decks tem limite de 8 MiB; uma gravação não confirmada bloqueia edições até recuperação.
+Você pode exportar um JSON pelo menu Exportar, importar uma cópia local com confirmação para substituir os dados existentes ou remover a extensão para apagar os dados mantidos por ela. Os arquivos que você exporta ficam sob seu controle e não são enviados a um servidor da extensão. Os dados permanecem no perfil até exclusão, substituição ou desinstalação. Para respeitar o limite local do navegador sem permissões de armazenamento ilimitado, o JSON dos decks tem limite de 8 MiB; uma gravação não confirmada bloqueia edições até recuperação.
 
 O uso e a transferência de dados pelo Miau Decks obedecem à Política de Dados de Usuários da Chrome Web Store, incluindo os requisitos de Uso Limitado (Limited Use). Os dados são utilizados somente para as funções descritas nesta política, sem venda ou publicidade.
 

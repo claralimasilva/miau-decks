@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const {parseHTML}=require('linkedom');
-const {window}=parseHTML('<html><body></body></html>');window.URL=URL;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
+const {window}=parseHTML('<html><body></body></html>');window.URL=URL;window.URLSearchParams=URLSearchParams;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
 const sandbox=vm.createContext(window);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'mock.js'),'utf8'),sandbox);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.helpers={localDay,cleanPtax,parsePtaxResponse,improvementBudget,DeckAnalysisModal,deckStats};',sandbox);

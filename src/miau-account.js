@@ -234,38 +234,101 @@ const MiauAccount = (() => {
         };
     }
 
-    function settings(root, platformStorage, platform) {
+    function settings(root, platformStorage, platform, editor) {
         root.createEl('h3', { text: 'Conta Miau' });
         const status = root.createEl('p', { attr: { role: 'status' } });
-        const config = release?.[platform];
+        // A release configuration can only be added after server-side
+        // rejection of PKCE plain has been verified at the authorize endpoint.
+        const config = release?.pkceS256Enforced === true ? release[platform] : null;
         if (!config) {
             status.textContent = 'A Conta Miau está indisponível nesta versão. Seus decks continuam disponíveis neste dispositivo.';
             return;
         }
-        const account = config.account ??= create({ ...config, storage: platformStorage() });
+        const account = editor.deckAccount ??= create({ ...config, storage: platformStorage() });
+        const sync = editor.enableDeckSync(account, DeckEditorSync.transport(config));
         const login = root.createEl('button', { text: 'Entrar na Conta Miau', attr: { type: 'button' } });
         const logout = root.createEl('button', { text: 'Sair da conta', attr: { type: 'button' } });
+        const controls = root.createDiv();
+        const messages = {
+            offline: 'Sem conexão. Seus decks e as alterações pendentes estão salvos neste dispositivo.',
+            unverified_catalog: 'Não foi possível confirmar uma impressão ou arte. O deck local foi preservado.',
+            unverified_art: 'Não foi possível carregar a arte da nuvem. O deck local foi preservado.',
+            unrepresentable_deck: 'Este editor não consegue abrir todas as cartas da versão da nuvem.',
+            more_pages: 'O histórico foi salvo até aqui. Clique em Sincronizar agora para continuar.',
+            editor_changed: 'O deck mudou durante a ação. Confira as alterações e tente novamente.',
+        };
+        let busy = false;
+        function button(parent, text, work) {
+            const control = parent.createEl('button', { text, attr: { type: 'button' } });
+            control.onclick = () => update(work);
+        }
+        function confirmed(prompt, work) {
+            return async () => {
+                if (root.ownerDocument.defaultView.confirm(prompt)) await work();
+            };
+        }
+        function render() {
+            controls.empty();
+            const { entries, available } = sync.overview();
+            button(controls, 'Sincronizar agora', sync.sync);
+            for (const deck of editor.decks) {
+                const entry = entries.find(item => item.id === deck.syncId);
+                if (entry && !entry.paused) continue;
+                button(controls, 'Sincronizar ' + deck.name, confirmed(
+                    'Enviar as alterações de “' + deck.name + '” para esta Conta Miau?',
+                    () => sync.enroll(deck.id, true)));
+            }
+            for (const entry of entries) {
+                if (entry.paused) continue;
+                const row = controls.createDiv();
+                if (entry.conflict) {
+                    const remote = entry.conflict;
+                    const description = remote.deleted ? 'Deck excluído na nuvem' : 'Versão diferente na nuvem';
+                    row.createEl('p', { text: entry.name + ' · ' + description });
+                    button(row, remote.deleted ? 'Manter como novo deck sincronizado' : 'Manter minha versão',
+                        confirmed('Usar a versão deste dispositivo nesta Conta Miau?',
+                            () => sync.choose(entry.id, remote.revision, 'local', true)));
+                    button(row, remote.deleted ? 'Parar de sincronizar esta cópia' : 'Usar versão da nuvem',
+                        confirmed(remote.deleted ? 'Manter uma cópia neste dispositivo?' : 'Substituir o deck local pela versão da nuvem?',
+                            () => sync.choose(entry.id, remote.revision, 'remote', true)));
+                } else if (entry.pending) row.createEl('p', { text: entry.name + ' · Salvo neste dispositivo, sincronização pendente' });
+                button(row, 'Pausar sincronização de ' + entry.name, () => sync.pause(entry.id, true));
+            }
+            for (const remote of available) {
+                button(controls, 'Adicionar ' + remote.deck.name + ' da nuvem', confirmed(
+                    'Adicionar este deck da nuvem e sincronizar suas próximas edições?',
+                    () => sync.choose(remote.deckId, remote.revision, 'remote', true)));
+            }
+        }
         async function update(action) {
+            if (busy) return;
+            busy = true;
             login.disabled = logout.disabled = true;
-            let actionFailed = false;
+            controls.setAttribute('inert', '');
+            status.textContent = 'Aguarde…';
+            let message = '';
             try { await action(); }
-            catch { actionFailed = true; }
+            catch (error) { message = messages[error.code] ?? 'Não foi possível concluir a ação. Seus decks locais estão disponíveis.'; }
             try {
                 const session = await account.status();
-                status.textContent = actionFailed ? 'Não foi possível concluir a ação. Tente novamente.'
-                    : session?.email ?? 'Você pode usar seus decks sem entrar.';
+                status.textContent = message || session?.email || 'Você pode usar seus decks sem entrar.';
                 login.hidden = !!session;
                 logout.hidden = !session;
+                controls.hidden = !session;
+                if (session) render();
             } catch {
-                status.textContent = 'A Conta Miau está indisponível. Você ainda pode sair da conta e usar seus decks locais.';
+                status.textContent = message || 'Sem acesso à Conta Miau. Você ainda pode editar seus decks locais.';
                 login.hidden = true;
                 logout.hidden = false;
+                controls.hidden = true;
             } finally {
+                busy = false;
                 login.disabled = logout.disabled = false;
+                controls.removeAttribute('inert');
             }
         }
         login.onclick = () => update(account.signIn);
-        logout.onclick = () => update(account.signOut);
+        logout.onclick = () => update(sync.signOut);
         void update(async () => {});
     }
 

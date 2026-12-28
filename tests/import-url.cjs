@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const {parseHTML}=require('linkedom');
 const {window}=parseHTML('<html><body><div id="root"></div></body></html>');const mem=new Map();
-window.localStorage={getItem:k=>mem.get(k)||null,setItem:(k,v)=>mem.set(k,v)};window.URL=URL;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
+window.localStorage={getItem:k=>mem.get(k)||null,setItem:(k,v)=>mem.set(k,v)};window.URL=URL;window.URLSearchParams=URLSearchParams;window.console=console;window.Intl=Intl;window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;window.exports={};
 const sandbox=vm.createContext(window);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'mock.js'),'utf8'),sandbox);
 vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../main.js'),'utf8')+'\nwindow.helpers={moxfieldDeckId,looksLikeDeckUrl,importDeckUrl,parseDeckText};',sandbox);
