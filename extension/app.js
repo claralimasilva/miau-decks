@@ -81,7 +81,7 @@ function validPreferredArt(art) {
 function validRow(row) {
   return isRecord(row) && hasText(row.name)
     && Number.isSafeInteger(row.count) && row.count > 0
-    && (row.board === undefined || ['Main', 'Commander', 'Sideboard'].includes(row.board))
+    && (row.board === undefined || ['Main', 'Commander', 'Sideboard', 'Considering'].includes(row.board))
     && (row.note === undefined || typeof row.note === 'string')
     && (row.owned === undefined || (Number.isSafeInteger(row.owned) && row.owned >= 0))
     && (row.functions === undefined || (Array.isArray(row.functions) && row.functions.every(role => ROLE_KEYS.has(role))))

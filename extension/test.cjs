@@ -43,6 +43,15 @@ test('TXT roundtrip, strict attached file and eligible modal double-faced comman
 
 });
 
+test('Considering survives TXT and JSON portable backups', () => {
+    const api=unitEnvironment(async()=>{throw Error('unexpected network');});
+    const cards=[{name:'Leader',count:1,board:'Commander'},{name:'Candidate',count:1,board:'Considering',note:'keep',owned:1}];
+    const backup=api.readBackup(JSON.stringify({decks:[{id:'one',name:'Deck',cards}],activeDeckId:'one'}));
+    assert.equal(backup.decks[0].cards[1].board,'Considering');
+    assert.equal(backup.decks[0].cards[1].note,'keep');
+    assert.equal(api.parseDeckText(api.serializeDeckTxt(cards),true)[1].board,'Considering');
+});
+
 test('provider headers use proven MYP product and user-supplied Liga card route without network', () => {
     const api=unitEnvironment(async()=>{throw Error('unexpected price request');});
 
