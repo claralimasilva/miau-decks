@@ -1724,6 +1724,21 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
   const profile = mkdtempSync(path.join(tmpdir(), 'miau-zoom-art-'));
   let context;
   let releaseNormal = () => {};
+  const bounded = async (promise, label) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Zoom fixture: ' + label + ' não concluído')), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  // The screenshot interceptor returns 256px SVGs for all URLs. A small
+  // Scryfall fixture must actually have a 146px intrinsic width even in
+  // screenshot mode, or the upgrade correctly considers it sufficient.
+  const artwork = width => ({
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + Math.round(width*88/63) + '"><rect width="100%" height="100%" fill="#d69bc7"/></svg>',
+    contentType: 'image/svg+xml',
+  });
   try {
     context = await chromium.launchPersistentContext(profile, {
       channel: 'chromium', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
@@ -1734,6 +1749,8 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     await intercept(context, [], seen);
     const a=cards.find(card=>card.name==='Pilha A').image_uris;
     const d=cards.find(card=>card.name==='Pilha D').image_uris;
+    await context.route(a.small, route=>route.fulfill(artwork(146)));
+    await context.route(d.small, route=>route.fulfill(artwork(146)));
     let normalRequests=0, failedRequests=0, normalStartedResolve, normalServedResolve, failureResolve;
     const normalStarted=new Promise(resolve=>normalStartedResolve=resolve);
     const normalServed=new Promise(resolve=>normalServedResolve=resolve);
@@ -1743,7 +1760,7 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
       normalRequests++;
       normalStartedResolve();
       await hold;
-      await route.fulfill({body:pixel,contentType:'image/png'});
+      await route.fulfill(artwork(488));
       normalServedResolve();
     });
     await context.route(d.normal, async route=>{
@@ -1751,7 +1768,7 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
       await route.abort('failed');
       failureResolve();
     });
-    const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker');
+    const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker',{timeout:5000});
     const appUrl=new URL('/app.html',worker.url()).href;
     await worker.evaluate(async()=>{
       await chrome.storage.local.set({
@@ -1760,6 +1777,8 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
       });
     });
     const page=await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(5000);
     await page.addInitScript(()=>{
       window.localStorage.setItem('miau-decks-list-presentation','pile');
       window.localStorage.setItem('miau-decks-pile-density','compact');
@@ -1770,8 +1789,11 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     const firstImage=first.locator('img'),secondImage=second.locator('img');
     await firstImage.waitFor({state:'visible'});
     await secondImage.waitFor({state:'visible'});
-    await firstImage.evaluate(img=>img.decode());
-    await secondImage.evaluate(img=>img.decode());
+    await bounded(firstImage.evaluate(img=>img.decode()), 'decode inicial A');
+    await bounded(secondImage.evaluate(img=>img.decode()), 'decode inicial D');
+    assert.equal(await firstImage.evaluate(img=>img.naturalWidth),146);
+    assert.equal(await secondImage.evaluate(img=>img.naturalWidth),146);
+    assert.ok(await first.evaluate(el=>el.getBoundingClientRect().width)<=146,'initial compact pile fits small image');
     assert.equal(await firstImage.getAttribute('src'),a.small);
     assert.equal(await secondImage.getAttribute('src'),d.small);
     assert.equal(normalRequests,0);
@@ -1784,7 +1806,8 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     assert.equal(await detail.isVisible(),false);
     assert.ok(await page.locator('.miau-decks-list').evaluate(el=>el.clientWidth)>widthBefore);
     assert.equal(await page.getByRole('button',{name:'Abrir detalhes',exact:true}).count(),0);
-    await Promise.all([normalStarted,failedStarted]);
+    assert.ok(await first.evaluate(el=>el.getBoundingClientRect().width)>146,'closed inspector expands card beyond small image');
+    await bounded(Promise.all([normalStarted,failedStarted]), 'requisições normal de A e D');
     // While the higher-resolution response is held, the existing card stays
     // visible. Reducing zoom before fulfillment makes this response stale.
     assert.equal(await firstImage.getAttribute('src'),a.small);
@@ -1792,19 +1815,21 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     const decrease=page.getByRole('button',{name:'Diminuir cartas',exact:true});
     const increase=page.getByRole('button',{name:'Aumentar cartas',exact:true});
     await decrease.click();
+    assert.ok(await first.evaluate(el=>el.getBoundingClientRect().width)<=146,'reduced zoom makes pending normal image stale');
     releaseNormal();
-    await normalServed;
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await bounded(normalServed, 'resposta normal da arte A');
+    await bounded(page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))), 'estabilização após resposta');
     assert.equal(await firstImage.getAttribute('src'),a.small,'late response must not upgrade after zoom was reduced');
     await increase.click();
     await page.waitForFunction(url=>document.querySelector('.miau-decks-card-tile[aria-label="Pilha A"] img')?.getAttribute('src')===url,a.normal);
-    await firstImage.evaluate(img=>img.decode());
+    await bounded(firstImage.evaluate(img=>img.decode()), 'decode normal A');
+    assert.equal(await firstImage.evaluate(img=>img.naturalWidth),488);
     assert.equal(await first.getAttribute('data-art-zoom-fixture'),'same-node');
     assert.equal(await secondImage.getAttribute('src'),d.small,'failed upgrade retains existing artwork');
     assert.equal(await secondImage.isVisible(),true);
     const attemptsAtUpgrade=[normalRequests,failedRequests];
     await decrease.click();await increase.click();
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await bounded(page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))), 'estabilização após zoom');
     assert.deepEqual([normalRequests,failedRequests],attemptsAtUpgrade,'no repeated requests on zoom round trip');
     await first.press('Enter');
     await detail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
