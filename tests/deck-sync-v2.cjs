@@ -176,3 +176,55 @@ test('validating whole pull page does not advance cursor on rejection or resurre
     assert.equal(request.cursor, fixture.initial.cursor);
     assert.deepEqual(DeckSyncV2.validatePullPage(active, request, page), page);
 });
+
+test('pull page fences revisions and permanent deck/row identities across successive changes', () => {
+    const active = scope(), original = deck();
+    const considered = original.rows.find(row => row.board === 'Considering');
+    const baseCursor = BigInt(fixture.initial.cursor);
+    const baseRevision = BigInt(fixture.initial.revision);
+    const tick = (base, step) => (base + BigInt(step)).toString();
+    const otherDeckId = scenario.staleCAS.request.opId;
+    const change = (step, revision, snapshot, removed = [], deleted = false, deckId = original.id) => ({
+        cursor: tick(baseCursor, step), deckId, revision: tick(baseRevision, revision), deleted,
+        deck: snapshot, rowTombstones: removed,
+    });
+    const first = change(1, 1, original);
+    const withoutRow = { ...original, rows: original.rows.filter(row => row.id !== considered.id) };
+    const removal = change(2, 2, withoutRow, [considered.id]);
+    const page = changes => ({ ...DeckSyncV2.envelope(active),
+        nextCursor: changes.at(-1).cursor, hasMore: false, changes });
+    const request = DeckSyncV2.pullRequest(active, fixture.initial.cursor, 5);
+    const accepts = changes => assert.deepEqual(DeckSyncV2.validatePullPage(active, request, page(changes)), page(changes));
+    const rejects = changes => assert.throws(() => DeckSyncV2.validatePullPage(active, request, page(changes)));
+
+    // Removing a row and then editing the surviving deck is normal when
+    // every later snapshot carries the cumulative tombstone.
+    const update = change(3, 3, { ...withoutRow, name: 'outro nome' }, [considered.id]);
+    accepts([first, removal, update]);
+    rejects([first, change(2, 1, withoutRow, [considered.id])]); // repeat revision
+    rejects([first, change(2, 0, withoutRow, [considered.id])]); // regress revision
+    rejects([first, change(2, 2, withoutRow)]); // silent removal
+    rejects([first, removal, change(3, 3, withoutRow)]); // lost tombstone
+    rejects([first, removal, change(3, 3, original)]); // resurrect removed row
+
+    const allRows = original.rows.map(row => row.id);
+    const deletion = change(2, 2, null, allRows, true);
+    accepts([first, deletion]);
+    rejects([first, change(2, 2, null, [], true)]); // silent removal on delete
+    rejects([first, deletion, change(3, 3, original)]); // resurrect deleted deck
+    rejects([first, deletion, change(3, 3, null, allRows, true)]); // mutate deleted deck
+
+    const foreign = { id: otherDeckId, name: 'Outro deck', rows: [] };
+    accepts([first, removal, change(3, 1, foreign, [], false, otherDeckId)]);
+    rejects([first, change(2, 1, { ...foreign, rows: [considered] }, [], false, otherDeckId)]);
+    rejects([first, removal, change(3, 1, { ...foreign, rows: [considered] }, [], false, otherDeckId)]);
+    rejects([first, removal, change(3, 1, foreign, [considered.id], false, otherDeckId)]);
+    rejects([first, change(2, 1, { ...foreign, id: considered.id }, [], false, considered.id)]);
+    const identityCollision = { ...foreign, rows: [{ ...considered, id: original.id }] };
+    rejects([first, change(2, 1, identityCollision, [], false, otherDeckId)]);
+
+    const valid = page([first, removal, update]);
+    assert.throws(() => DeckSyncV2.validatePullPage(active, request, { ...valid, consentEpoch: '8' }), { code: 'resync_required' });
+    assert.throws(() => DeckSyncV2.validatePullPage(active, request, { ...valid, generation: scenario.consent.staleGeneration.request.expectedGeneration }), { code: 'resync_required' });
+    assert.equal(request.cursor, fixture.initial.cursor);
+});

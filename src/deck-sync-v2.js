@@ -244,6 +244,11 @@ const DeckSyncV2 = (() => {
             revision(page.nextCursor) && typeof page.hasMore === 'boolean' && Array.isArray(page.changes) &&
             page.changes.length <= request.limit && (!page.hasMore || page.changes.length > 0));
         let cursor = request.cursor;
+        // These identities are scoped to this complete page. The durable
+        // journal must also compare against previously applied pages before
+        // atomically replacing data and moving the cursor.
+        const decks = new Map();
+        const rowOwners = new Map();
         for (const change of page.changes) {
             need(fields(change, 'cursor', 'deckId', 'revision', 'deleted', 'deck', 'rowTombstones') &&
                 revision(change.cursor) && BigInt(change.cursor) > BigInt(cursor) && id(change.deckId) &&
@@ -251,12 +256,33 @@ const DeckSyncV2 = (() => {
                 Array.isArray(change.rowTombstones) && [...change.rowTombstones].every(id) &&
                 new Set(change.rowTombstones).size === change.rowTombstones.length &&
                 !change.rowTombstones.includes(change.deckId));
+            const previous = decks.get(change.deckId);
+            // A deck identity cannot also be a row identity anywhere in this
+            // account's page; deleted decks cannot receive another change.
+            need(!rowOwners.has(change.deckId));
+            if (previous) {
+                need(!previous.deleted && BigInt(change.revision) > BigInt(previous.revision));
+            }
+            const removed = new Set(change.rowTombstones);
+            let active = new Set();
             if (change.deleted) need(change.deck === null);
             else {
                 validateDeck(change.deck);
-                const removed = new Set(change.rowTombstones);
                 need(change.deck.id === change.deckId && !change.deck.rows.some(row => removed.has(row.id)));
+                active = new Set(change.deck.rows.map(row => row.id));
             }
+            if (previous) {
+                // Cumulative tombstones cannot vanish; any known row that
+                // disappears must be explicitly tombstoned, even on delete.
+                need([...previous.removed].every(rowId => removed.has(rowId)));
+                need([...previous.active].every(rowId => active.has(rowId) || removed.has(rowId)));
+            }
+            for (const rowId of [...removed, ...active]) {
+                need(rowId !== change.deckId && !decks.has(rowId));
+                need(!rowOwners.has(rowId) || rowOwners.get(rowId) === change.deckId);
+                rowOwners.set(rowId, change.deckId);
+            }
+            decks.set(change.deckId, { revision: change.revision, deleted: change.deleted, removed, active });
             cursor = change.cursor;
         }
         need(page.nextCursor === cursor);
