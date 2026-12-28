@@ -441,6 +441,15 @@ class BrowserDecksView extends MiauDecksView {
       ? [oldList.scrollLeft, oldList.scrollTop] : null;
     super.render(options);
     const toolbar = this.contentEl.querySelector('.miau-decks-toolbar');
+    const bulk = toolbar.querySelector('.miau-decks-bulk-controls');
+    const own = bulk.createEl('button', {
+      cls: 'browser-decks-bulk-own', text: '✓ Marcar selecionadas como Tenho',
+      attr: { type: 'button', 'aria-label': 'Marcar selecionadas como Tenho' },
+    });
+    const remove = bulk.querySelector('.miau-decks-bulk-remove');
+    bulk.insertBefore(own, remove);
+    own.onclick = () => this.markBrowserBulkOwned();
+    this.updateBulkSelectionUI();
     const layout = toolbar.createDiv({ cls: 'browser-decks-layout-controls', attr: { role: 'group', 'aria-label': 'Zoom das cartas' } });
     const presentation = toolbar.querySelector('.miau-decks-list-presentation');
     if (presentation) toolbar.insertBefore(layout, presentation.nextSibling);
@@ -461,6 +470,58 @@ class BrowserDecksView extends MiauDecksView {
     const settings = toolbar.createEl('button', { cls: 'miau-decks-settings-button', attr: { type: 'button', title: 'Ajustes', 'aria-label': 'Ajustes' } });
     drawIcon(settings, 'settings');
     settings.onclick = () => new BrowserSettings(this).open();
+  }
+  updateBulkSelectionUI() {
+    super.updateBulkSelectionUI();
+    const button = this.contentEl.querySelector('.browser-decks-bulk-own');
+    if (!button) return;
+    const state = this.bulkSelection;
+    button.hidden = !state;
+    button.disabled = !state || ![...state.selected].some(row => owned(row) < row.count)
+      || this.savingSuggestion || this.savingCommanders || this.savingArt;
+  }
+  async markBrowserBulkOwned() {
+    if (!this.bulkCurrent() || this.bulkRemovalModal || this.savingSuggestion || this.savingCommanders || this.savingArt) return false;
+    const state = this.bulkSelection;
+    const selected = [...state.selected];
+    if (!selected.length || selected.some(row => !this.bulkEligible(row, state.rows))) return false;
+    const changes = selected.filter(row => owned(row) < row.count).map(row => ({
+      row, previous: row.owned, hadOwned: Object.prototype.hasOwnProperty.call(row, 'owned'),
+      missing: row.count - owned(row),
+    }));
+    if (!changes.length) return false;
+    const wasInert = this.contentEl.inert;
+    this.savingSuggestion = true;
+    this.contentEl.inert = true;
+    let success = false;
+    try {
+      for (const { row } of changes) row.owned = row.count;
+      state.snapshot = snapshotRows(state.rows);
+      await this.plugin.persistDecks();
+      success = true;
+      // Previous undo plans refer to an older snapshot and must not overwrite ownership.
+      this.suggestionUndo = null;
+    } catch (_) {
+      for (const { row, previous, hadOwned } of changes) {
+        if (hadOwned) row.owned = previous;
+        else delete row.owned;
+      }
+      state.snapshot = snapshotRows(state.rows);
+      new Notice('Não foi possível salvar. A seleção e as quantidades anteriores foram preservadas.');
+    } finally {
+      this.savingSuggestion = false;
+      this.contentEl.inert = wasInert;
+    }
+    if (this.bulkSelection === state && this.bulkCurrent()) {
+      this.render();
+      const button = this.contentEl.querySelector('.browser-decks-bulk-own:not(:disabled)');
+      (button || this.contentEl.querySelector('.miau-decks-bulk-clear:not(:disabled)'))?.focus({ preventScroll: true });
+    }
+    if (success) {
+      const copies = changes.reduce((sum, change) => sum + change.missing, 0);
+      new Notice(copies + ' cópia(s) marcada(s) como Tenho em ' + changes.length + ' carta(s).');
+    }
+    return success;
   }
   saveBrowserLayout() {
     try { window.localStorage.setItem(BROWSER_LAYOUT_KEY, JSON.stringify(this.browserLayout)); }

@@ -1563,7 +1563,7 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     await worker.evaluate(async()=>{
       await chrome.storage.local.set({
         'miau-decks-privacy': {version:2,accepted:true},
-        'miau-decks-data': {settings:{splitRatio:25},decks:[{id:'zoom-fixture',name:'Zoom sintético',cards:[{name:'Pilha A',count:1,board:'Main'},{name:'Pilha D',count:1,board:'Main'}]}],activeDeckId:'zoom-fixture'},
+        'miau-decks-data': {settings:{splitRatio:25},decks:[{id:'zoom-fixture',name:'Zoom sintético',cards:[{name:'Pilha A',count:2,board:'Main',owned:1,note:'Preservar'},{name:'Pilha D',count:1,board:'Main'}]}],activeDeckId:'zoom-fixture'},
       });
     });
     const page=await context.newPage();
@@ -1616,6 +1616,24 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     await first.press('Enter');
     await detail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
     assert.equal(await detail.getByRole('button',{name:'Fechar detalhes',exact:true}).isVisible(),true);
+    const bulkOwn=page.getByRole('button',{name:'Marcar selecionadas como Tenho',exact:true});
+    assert.equal(await bulkOwn.isVisible(),false);
+    await page.getByRole('button',{name:'Selecionar cartas',exact:true}).click();
+    assert.equal(await bulkOwn.isDisabled(),true);
+    await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).click();
+    await page.getByRole('button',{name:'Selecionar Pilha D',exact:true}).click();
+    const before=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await bulkOwn.click();
+    await page.waitForFunction(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data'].decks[0].cards.every(row=>row.owned===row.count));
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha D',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await bulkOwn.isDisabled(),true);
+    const after=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    before.decks[0].cards.forEach(row=>row.owned=row.count);
+    assert.deepEqual(after,before,'only the selected owned quantities change');
+    await page.reload();
+    await page.getByRole('button',{name:'Pilha A',exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),after);
   } finally {
     releaseNormal();
     await context?.close();
