@@ -817,6 +817,13 @@ class LooseCardSearchModal extends S.Modal {
 }
 // Derived tokens are catalogue metadata, never deck rows or backup entries.
 const TOKEN_CACHE_KEY='miau-decks-token-catalog-v1', TOKEN_SOURCE_LIMIT=600, TOKEN_CARD_LIMIT=300, TOKEN_BATCH_LIMIT=150, TOKEN_CACHE_MAX=1000000;
+const tokenSourceKey=card=>uuid(card?.oracle_id)&&uuid(card?.id)?card.oracle_id.toLowerCase()+'|'+card.id.toLowerCase():null;
+const validTokenSourceKey=key=>typeof key==='string'&&key.split('|').length===2&&key.split('|').every(uuid);
+function tokenAttemptAllowed(attempts,signature,manual=false){
+    const seen=attempts.has(signature);if(seen)attempts.delete(signature);
+    attempts.add(signature);while(attempts.size>48)attempts.delete(attempts.values().next().value);
+    return manual||!seen;
+}
 const tokenText=(value,max)=>typeof value==='string'&&value.trim()&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value)?value:'';
 function cleanTokenParts(value){
     if(!Array.isArray(value)||value.length>64)return null;
@@ -850,7 +857,7 @@ function readTokenCache(storage){
         const raw=storage.getItem(TOKEN_CACHE_KEY);if(!raw||raw.length>TOKEN_CACHE_MAX)return result;
         const payload=JSON.parse(raw);
         for(const item of (Array.isArray(payload.sources)?payload.sources:[]).slice(-TOKEN_SOURCE_LIMIT)){
-            if(!Array.isArray(item)||item.length!==2||!tokenText(item[0],200))continue;
+            if(!Array.isArray(item)||item.length!==2||!validTokenSourceKey(item[0]))continue;
             const parts=cleanTokenParts(item[1]);if(parts!==null)result.sources.set(item[0],parts);
         }
         for(const item of (Array.isArray(payload.cards)?payload.cards:[]).slice(-TOKEN_CARD_LIMIT)){
@@ -874,13 +881,17 @@ function derivedTokens(rows,catalog,metadata){
     const result=new Map(),unknown=new Set();let changed=false;
     for(const row of rows){
         if(!['Main','Commander'].includes(row.board||'Main')||!Number.isSafeInteger(row.count)||row.count<1)continue;
-        const key=canon(row.name);if(!key||key.length>200)continue;
-        const source=exactCard(row,catalog),parts=source?sourceTokenParts(source):null;
-        if(parts!==null&&JSON.stringify(metadata.sources.get(key))!==JSON.stringify(parts)){
+        const name=canon(row.name);if(!name||name.length>200)continue;
+        const source=exactCard(row,catalog),key=tokenSourceKey(source),parts=source?sourceTokenParts(source):null;
+        // Name is not a durable identity. Even if an earlier catalogue response
+        // was cached, a missing/unrelated/incomplete current source stays unknown.
+        // The previously proven token snapshots are reusable only after this
+        // source's exact Oracle+printing and its current related parts are proven.
+        if(!key||parts===null){unknown.add(row.name);continue;}
+        if(JSON.stringify(metadata.sources.get(key))!==JSON.stringify(parts)){
             metadata.sources.delete(key);metadata.sources.set(key,parts);changed=true;
         }
-        const known=parts??metadata.sources.get(key);
-        if(known===undefined){unknown.add(row.name);continue;}
+        const known=metadata.sources.get(key);
         for(const part of known){
             if(!result.has(part.id))result.set(part.id,{...part,sources:new Set()});
             result.get(part.id).sources.add(row.name);
@@ -904,7 +915,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         this.plugin = plugin;
         this.looseCache=new Map();this.loosePending=new Map();this.looseSearchModal=null;
         this.bulkSelection=null;this.bulkRemovalModal=null;
-        this.tokenMetadata=readTokenCache(window.localStorage);this.tokenBusy=false;this.tokenAttemptSignature=null;this.tokenModal=null;this.tokenClosed=false;
+        this.tokenMetadata=readTokenCache(window.localStorage);this.tokenBusy=false;this.tokenAttemptSignatures=new Set();this.tokenModal=null;this.tokenClosed=false;
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Miau Decks'; }
@@ -1350,8 +1361,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         if(this.tokenClosed||this.tokenBusy||!this.deck.length)return;
         const deck=this.deck,inventory=this.tokensForDeck(),ids=inventory.tokens.map(t=>t.id);
         const signature=JSON.stringify([deck.filter(r=>['Main','Commander'].includes(r.board||'Main')).map(r=>canon(r.name)).sort(),ids]);
-        if(!manual&&signature===this.tokenAttemptSignature)return;
-        this.tokenAttemptSignature=signature;
+        if(!tokenAttemptAllowed(this.tokenAttemptSignatures,signature,manual))return;
         const missing=ids.filter(id=>!this.tokenMetadata.cards.has(id));
         if(!manual&&!missing.length)return;
         this.tokenBusy=true;
@@ -1384,7 +1394,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         finally{
             this.tokenBusy=false;
             if(!this.tokenClosed&&this.deck===deck&&this.contentEl.isConnected!==false){
-                const now=this.tokensForDeck();this.tokenAttemptSignature=JSON.stringify([deck.filter(r=>['Main','Commander'].includes(r.board||'Main')).map(r=>canon(r.name)).sort(),now.tokens.map(t=>t.id)]);
+                const now=this.tokensForDeck();tokenAttemptAllowed(this.tokenAttemptSignatures,JSON.stringify([deck.filter(r=>['Main','Commander'].includes(r.board||'Main')).map(r=>canon(r.name)).sort(),now.tokens.map(t=>t.id)]),true);
                 this.refreshListPresentation();
             }else if(!this.tokenClosed&&this.contentEl.isConnected!==false)void this.refreshTokens(false);
         }
