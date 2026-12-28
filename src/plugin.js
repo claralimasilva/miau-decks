@@ -1461,7 +1461,7 @@ class MiauDecksView extends obsidian_1.ItemView {
         const cached=this.cache.get(canon(card.name));const url=visualFaces(card,cached,'small')[0]?.url||'';
         if(pile)this.setPileArtwork(tile,img,url);
         else{
-            const missing=()=>{img.remove();if(!tile.querySelector('.miau-decks-fallback-name'))tile.createSpan({cls:'miau-decks-fallback-name',text:card.name});};
+            const missing=()=>{img.onerror=null;img.removeAttribute('src');img.hidden=true;if(!tile.querySelector('.miau-decks-fallback-name'))tile.createSpan({cls:'miau-decks-fallback-name',text:card.name});};
             if(url){img.onerror=missing;img.src=url;}else missing();
         }
         tile.title=`${card.count}× ${card.name} · Tenho ${owned(card)}/${card.count}${card.note?' · Comentário':''}`;
