@@ -542,15 +542,41 @@ class BrowserDecksView extends MiauDecksView {
     this.browserDetailScroll = 0;
     this.browserArtwork = new BrowserArtworkQuality(this);
   }
+  syncBrowserBulkMode() {
+    if (this.listPresentation.mode === 'pile') {
+      // Park a valid grid selection so pile clicks always open the card.
+      // Nothing here persists or changes cards.
+      if (this.bulkSelection) {
+        this.browserParkedBulkSelection = this.bulkCurrent() ? this.bulkSelection : null;
+        this.bulkSelection = null;
+      }
+    } else if (this.browserParkedBulkSelection) {
+      this.bulkSelection = this.browserParkedBulkSelection;
+      this.browserParkedBulkSelection = null;
+      // Edits, deck changes or replacement rows invalidate the old selection.
+      if (!this.bulkCurrent()) this.bulkSelection = null;
+    }
+  }
+  beginBulkSelection() {
+    return this.listPresentation.mode !== 'pile' && super.beginBulkSelection();
+  }
+  resetSelection() {
+    this.browserParkedBulkSelection = null;
+    super.resetSelection();
+  }
   renderList(root) {
+    this.syncBrowserBulkMode();
     this.browserArtwork.begin(root);
     super.renderList(root);
   }
   renderCardTile(root, row, pile, bulkEligible) {
-    super.renderCardTile(root, row, pile, bulkEligible);
-    this.browserArtwork.track(root.lastElementChild, row);
+    super.renderCardTile(root, row, pile, pile ? false : bulkEligible);
+    const tile = root.lastElementChild;
+    if (pile) tile.onclick = () => this.selectRow(row);
+    this.browserArtwork.track(tile, row);
   }
   async onClose() {
+    this.browserParkedBulkSelection = null;
     this.browserArtwork.disconnect();
     return super.onClose();
   }
@@ -591,7 +617,14 @@ class BrowserDecksView extends MiauDecksView {
     settings.onclick = () => new BrowserSettings(this).open();
   }
   updateBulkSelectionUI() {
+    this.syncBrowserBulkMode();
     super.updateBulkSelectionUI();
+    const bulk = this.contentEl.querySelector('.miau-decks-bulk-controls');
+    if (bulk) {
+      const hidden = this.listPresentation.mode === 'pile';
+      bulk.hidden = hidden;
+      bulk.style.display = hidden ? 'none' : '';
+    }
     const button = this.contentEl.querySelector('.browser-decks-bulk-own');
     if (!button) return;
     const state = this.bulkSelection;
@@ -600,7 +633,7 @@ class BrowserDecksView extends MiauDecksView {
       || this.savingSuggestion || this.savingCommanders || this.savingArt;
   }
   async markBrowserBulkOwned() {
-    if (!this.bulkCurrent() || this.bulkRemovalModal || this.savingSuggestion || this.savingCommanders || this.savingArt) return false;
+    if (this.listPresentation.mode === 'pile' || !this.bulkCurrent() || this.bulkRemovalModal || this.savingSuggestion || this.savingCommanders || this.savingArt) return false;
     const state = this.bulkSelection;
     const selected = [...state.selected];
     if (!selected.length || selected.some(row => !this.bulkEligible(row, state.rows))) return false;

@@ -1651,6 +1651,17 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(await page.getByRole('button',{name:'Líder de Teste',exact:true}).isDisabled(),true);
     assert.equal(await page.getByRole('button',{name:'Terreno de Teste',exact:true}).isDisabled(),true);
     await click('Pilha');
+    assert.equal(await page.getByRole('group',{name:'Seleção de cartas'}).isVisible(),false);
+    assert.equal(await page.locator('.miau-decks-card-tile.is-bulk-mode').count(),0);
+    const pileA=page.getByRole('button',{name:'Pilha A',exact:true});
+    assert.equal(await pileA.getAttribute('aria-pressed'),null);
+    await pileA.scrollIntoViewIfNeeded();
+    assert.ok(await pileA.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.left+12,r.top+12)?.closest('.miau-decks-stack-card')===el;}),'pile title receives the real pointer');
+    await pileA.click({position:{x:12,y:12}});
+    await pileDetail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
+    // Returning to grid restores the unchanged selection, even after browsing
+    // details in the pile. No bulk actions or selected state leak into pile.
+    await click('Grade');
     assert.equal(await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await page.getByRole('button',{name:'Selecionar Pilha B',exact:true}).getAttribute('aria-pressed'),'true');
     const bulkDanger=page.getByRole('button',{name:'Remover selecionadas',exact:true});
@@ -1835,7 +1846,9 @@ test('Chromium zoom upgrades visible art only after decode and X closes the insp
     await detail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
     assert.equal(await detail.getByRole('button',{name:'Fechar detalhes',exact:true}).isVisible(),true);
     const bulkOwn=page.getByRole('button',{name:'Marcar selecionadas como Tenho',exact:true});
+    assert.equal(await page.getByRole('group',{name:'Seleção de cartas'}).isVisible(),false);
     assert.equal(await bulkOwn.isVisible(),false);
+    await page.getByRole('button',{name:'Grade',exact:true}).click();
     await page.getByRole('button',{name:'Selecionar cartas',exact:true}).click();
     assert.equal(await bulkOwn.isDisabled(),true);
     await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).click();
