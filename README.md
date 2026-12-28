@@ -1,10 +1,14 @@
-# Miau Decks 0.3.24
+# Miau Decks 0.3.25
 
 **Desenvolvido por: Clara Cavalcante**
 
+## Versão 0.3.25
+
+- A seção **Em avaliação** recebe rótulos e ações em português. Backups e dados existentes continuam compatíveis.
+
 ## Versão 0.3.24
 
-- Seção **Considering** para cartas em avaliação, separada do deck ativo e da análise. Adicione pela busca ou sugestões, mova para o deck com validação ou remova; a lista é salva no dispositivo e nos backups.
+- Seção **Em avaliação** para cartas em avaliação, separada do deck ativo e da análise. Adicione pela busca ou sugestões, mova para o deck com validação ou remova; a lista é salva no dispositivo e nos backups.
 - Conta Miau permanece desativada.
 
 ## Versão 0.3.23
@@ -179,6 +183,6 @@ Em **Procurar cartas avulsas**, a ficha informa o deck ativo. **Adicionar ao dec
 
 Na extensão, **Exportar backup** e **Importar backup** em Ajustes abrem opções TXT e JSON. JSON mantém o backup completo existente, com confirmação de substituição na importação. TXT exporta somente a lista do deck ativo (quantidades e nomes, incluindo seções Commander, Sideboard e Considering); não inclui notas, artes, coleção, cotações ou outros decks. Importar TXT cria um deck novo com nome informado e não substitui os demais. Também é possível anexar um arquivo UTF-8 `.txt` de até 1 MiB no botão Importar deck; a lista é mostrada antes de confirmar. Texto inválido não altera os decks.
 
-### Considering
+### Em avaliação
 
-Cada deck tem uma seção **Considering** para avaliar cartas sem incluí-las no total de cartas, funções, curva de mana ou coleção do deck ativo. Em cartas avulsas, similares e melhorias, use **Adicionar a Considering**; na ficha da candidata, use **Mover para o deck**. A inclusão real mantém as verificações de comandante, identidade de cor, duplicidade e confirmação de troca se o deck estiver cheio. Anotações, propriedade e arte da candidata são preservadas. A seção é salva localmente e incluída nos backups compatíveis (TXT lista somente nomes e quantidades; JSON mantém metadados). Nenhuma sincronização de Conta Miau foi ativada.
+Cada deck tem uma seção **Em avaliação** para avaliar cartas sem incluí-las no total de cartas, funções, curva de mana ou coleção do deck ativo. Em cartas avulsas, similares e melhorias, use **Guardar para avaliar**; na ficha da candidata, use **Mover para o deck**. A inclusão real mantém as verificações de comandante, identidade de cor, duplicidade e confirmação de troca se o deck estiver cheio. Anotações, propriedade e arte da candidata são preservadas. A seção é salva localmente e incluída nos backups compatíveis (TXT lista somente nomes e quantidades; JSON mantém metadados). Para compatibilidade, o cabeçalho TXT e a categoria JSON continuam com o nome técnico `Considering`; a interface exibe Em avaliação. Nenhuma sincronização de Conta Miau foi ativada.

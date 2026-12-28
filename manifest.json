@@ -1,7 +1,7 @@
 {
   "id": "miau-decks",
   "name": "Miau Decks",
-  "version": "0.3.24",
+  "version": "0.3.25",
   "minAppVersion": "1.5.0",
   "description": "Gerenciador visual de decks de Magic: The Gathering.",
   "author": "Clara Cavalcante",
