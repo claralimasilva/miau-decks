@@ -262,11 +262,178 @@ function readBrowserDeckLayout(storage) {
   } catch (_) { return { detailsOpen: true, zoom: 100 }; }
 }
 
+// Resolution labels come only from existing URLs for the same official
+// printing/face; never construct a different URL or infer an edition.
+const BROWSER_ART_WIDTHS = { small: 146, normal: 488, large: 672 };
+function browserArtIdentity(value) {
+  const safe = artImage(value);
+  if (!safe) return null;
+  const url = new URL(safe);
+  const match = url.pathname.match(/^(\/file\/scryfall-cards)?\/(small|normal|large)\/(front|back)\/(.+)$/);
+  if (!match || url.hash) return null;
+  return { url: safe, width: BROWSER_ART_WIDTHS[match[2]], key: url.origin + (match[1] || '') + '/' + match[3] + '/' + match[4] + url.search };
+}
+function browserArtUpgrade(row, card, displayed, requiredWidth) {
+  const current = browserArtIdentity(displayed);
+  const base = browserArtIdentity(visualFaces(row, card, 'small')[0]?.url);
+  if (!base || !current || current.key !== base.key || !Number.isFinite(requiredWidth) || requiredWidth <= current.width) return '';
+  const choices = new Map();
+  for (const size of ['small', 'normal', 'large']) {
+    const candidate = browserArtIdentity(visualFaces(row, card, size)[0]?.url);
+    if (candidate?.key === base.key && candidate.width > current.width) choices.set(candidate.url, candidate);
+  }
+  const sorted = [...choices.values()].sort((a, b) => a.width - b.width);
+  return (sorted.find(item => item.width >= requiredWidth) || sorted.at(-1))?.url || '';
+}
+
+class BrowserArtworkQuality {
+  constructor(view) {
+    this.view = view;
+    this.items = new WeakMap();
+    this.visible = new Set();
+    this.pending = new Map();
+    this.ready = new Map();
+    this.failed = new Set();
+    this.frame = null;
+    this.list = null;
+  }
+  disconnect() {
+    if (this.frame !== null) this.host?.cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.intersections?.disconnect();
+    this.resizes?.disconnect();
+    this.host?.removeEventListener('resize', this.onResize);
+    this.visible.clear();
+    this.list = null;
+  }
+  begin(list) {
+    this.disconnect();
+    this.list = list;
+    this.host = list.ownerDocument.defaultView;
+    this.onResize = () => this.schedule();
+    if (this.host.IntersectionObserver) {
+      const observer = new this.host.IntersectionObserver(entries => {
+        if (this.list !== list || this.intersections !== observer) return;
+        for (const entry of entries) {
+          if (entry.isIntersecting && list.contains(entry.target)) this.visible.add(entry.target);
+          else this.visible.delete(entry.target);
+        }
+        this.schedule();
+      }, { root: list });
+      this.intersections = observer;
+    }
+    if (this.host.ResizeObserver) {
+      this.resizes = new this.host.ResizeObserver(() => this.schedule());
+      this.resizes.observe(list);
+    }
+    this.host.addEventListener('resize', this.onResize);
+  }
+  track(tile, row) {
+    const image = tile.querySelector('.miau-decks-grid-art');
+    if (!image) return;
+    this.items.set(tile, { row, image });
+    image.addEventListener('load', () => this.schedule());
+    this.intersections?.observe(tile);
+  }
+  schedule() {
+    if (!this.list || this.frame !== null) return;
+    this.frame = this.host.requestAnimationFrame(() => {
+      this.frame = null;
+      this.refresh();
+    });
+  }
+  candidate(tile) {
+    const item = this.items.get(tile);
+    if (!item || !this.list?.contains(tile) || !this.visible.has(tile) || !tile.isConnected) return '';
+    const { row, image } = item;
+    if (image.hidden || !image.complete || !image.naturalWidth || !this.view.deck.includes(row)) return '';
+    const pixels = Math.ceil(tile.getBoundingClientRect().width * Math.max(1, this.host.devicePixelRatio || 1));
+    if (image.naturalWidth >= pixels) return '';
+    return browserArtUpgrade(row, this.view.cache.get(canon(row.name)), image.getAttribute('src'), pixels);
+  }
+  rememberFailure(url) {
+    this.failed.add(url);
+    if (this.failed.size > 128) this.failed.delete(this.failed.values().next().value);
+    this.ready.delete(url);
+  }
+  preload(url) {
+    const image = this.list.ownerDocument.createElement('img');
+    const host = this.host;
+    image.decoding = 'async';
+    image.referrerPolicy = 'no-referrer';
+    let timer;
+    image.src = url;
+    const decoded = Promise.race([
+      Promise.resolve().then(() => image.decode()),
+      new Promise((_, reject) => { timer = host.setTimeout(() => reject(Error('Tempo limite da arte.')), 12000); }),
+    ]);
+    const pending = decoded.then(() => {
+      if (!image.naturalWidth || !image.naturalHeight) throw Error('Arte indisponível.');
+      this.ready.set(url, image);
+      if (this.ready.size > 24) this.ready.delete(this.ready.keys().next().value);
+    }).catch(() => {
+      this.rememberFailure(url);
+      image.removeAttribute('src');
+    }).finally(() => {
+      host.clearTimeout(timer);
+      this.pending.delete(url);
+      this.schedule();
+    });
+    this.pending.set(url, pending);
+  }
+  refresh() {
+    for (const tile of this.visible) {
+      if (!this.list?.contains(tile)) { this.visible.delete(tile); continue; }
+      const target = this.candidate(tile);
+      if (!target || this.failed.has(target)) continue;
+      if (this.ready.has(target)) this.apply(tile, target);
+      else if (this.pending.size < 4 && !this.pending.has(target)) this.preload(target);
+    }
+  }
+  apply(tile, target) {
+    // Source, current selection/face, zoom and visible DOM are checked after
+    // decode. A late request can never replace another printing or a closed view.
+    if (this.candidate(tile) !== target || !this.ready.has(target)) return;
+    const { image } = this.items.get(tile);
+    const previous = image.getAttribute('src');
+    const oldError = image.onerror, oldLoad = image.onload;
+    image.onerror = event => {
+      image.onerror = oldError; image.onload = oldLoad;
+      if (image.getAttribute('src') !== target) return oldError?.call(image, event);
+      this.rememberFailure(target);
+      image.src = previous;
+    };
+    image.onload = event => {
+      image.onerror = oldError; image.onload = oldLoad;
+      oldLoad?.call(image, event);
+    };
+    image.src = target;
+    const hover = tile.parentElement?.querySelector('.miau-decks-stack-hover');
+    if (hover?.getAttribute('src') === previous && parseFloat(hover.style.top) === tile.offsetTop) {
+      hover.onerror = () => { hover.onerror = null; if (hover.getAttribute('src') === target) hover.src = previous; };
+      hover.src = target;
+    }
+  }
+}
+
 class BrowserDecksView extends MiauDecksView {
   constructor(leaf, plugin) {
     super(leaf, plugin);
     this.browserLayout = readBrowserDeckLayout(window.localStorage);
     this.browserDetailScroll = 0;
+    this.browserArtwork = new BrowserArtworkQuality(this);
+  }
+  renderList(root) {
+    this.browserArtwork.begin(root);
+    super.renderList(root);
+  }
+  renderCardTile(root, row, pile, bulkEligible) {
+    super.renderCardTile(root, row, pile, bulkEligible);
+    this.browserArtwork.track(root.lastElementChild, row);
+  }
+  async onClose() {
+    this.browserArtwork.disconnect();
+    return super.onClose();
   }
   render(options) {
     const oldList = this.contentEl.querySelector('.miau-decks-list');
@@ -274,13 +441,9 @@ class BrowserDecksView extends MiauDecksView {
       ? [oldList.scrollLeft, oldList.scrollTop] : null;
     super.render(options);
     const toolbar = this.contentEl.querySelector('.miau-decks-toolbar');
-    const layout = toolbar.createDiv({ cls: 'browser-decks-layout-controls', attr: { role: 'group', 'aria-label': 'Área e zoom das cartas' } });
+    const layout = toolbar.createDiv({ cls: 'browser-decks-layout-controls', attr: { role: 'group', 'aria-label': 'Zoom das cartas' } });
     const presentation = toolbar.querySelector('.miau-decks-list-presentation');
     if (presentation) toolbar.insertBefore(layout, presentation.nextSibling);
-    const details = layout.createEl('button', {
-      cls: 'browser-decks-details-toggle', attr: { type: 'button', 'aria-controls': 'browser-decks-detail' },
-    });
-    details.onclick = () => this.setBrowserDetailsOpen(!this.browserLayout.detailsOpen);
     const minus = layout.createEl('button', {
       cls: 'browser-decks-zoom-minus', text: '−', attr: { type: 'button', title: 'Diminuir cartas', 'aria-label': 'Diminuir cartas' },
     });
@@ -347,18 +510,32 @@ class BrowserDecksView extends MiauDecksView {
       list.scrollTop += rect.top - now.top - (relative.top - bounds.top);
       if (this.listPresentation.mode === 'pile') list.scrollLeft += rect.left - now.left - (relative.left - bounds.left);
     }
-    const toggle = this.contentEl.querySelector('.browser-decks-details-toggle');
-    if (toggle) {
-      toggle.textContent = detailsOpen ? 'Fechar detalhes' : 'Abrir detalhes';
-      toggle.title = toggle.textContent;
-      toggle.setAttribute('aria-expanded', String(detailsOpen));
-    }
     const minus = this.contentEl.querySelector('.browser-decks-zoom-minus');
     const plus = this.contentEl.querySelector('.browser-decks-zoom-plus');
     const value = this.contentEl.querySelector('.browser-decks-zoom-value');
     if (minus) minus.disabled = zoom === BROWSER_CARD_ZOOMS[0];
     if (plus) plus.disabled = zoom === BROWSER_CARD_ZOOMS[BROWSER_CARD_ZOOMS.length - 1];
     if (value) value.textContent = zoom + '%';
+    this.browserArtwork.schedule();
+  }
+  renderDetail(root) {
+    super.renderDetail(root);
+    const close = root.createEl('button', {
+      cls: 'browser-decks-details-close', text: '×',
+      attr: { type: 'button', title: 'Fechar detalhes', 'aria-label': 'Fechar detalhes' },
+    });
+    root.prepend(close);
+    close.onclick = () => {
+      this.setBrowserDetailsOpen(false);
+      const list = this.contentEl.querySelector('.miau-decks-list');
+      const bounds = list?.getBoundingClientRect();
+      const selected = Array.from(list?.querySelectorAll('.miau-decks-card-tile.is-selected:not(:disabled)') || []).find(tile => {
+        const rect = tile.getBoundingClientRect();
+        return bounds && rect.width > 0 && rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right;
+      });
+      const target = selected || this.contentEl.querySelector('.browser-decks-zoom-plus:not(:disabled), .browser-decks-zoom-minus:not(:disabled)');
+      target?.focus({ preventScroll: true });
+    };
   }
   showDetail(card, row) {
     // Shared selection validates the exact row and its async result first.
