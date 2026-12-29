@@ -446,6 +446,7 @@ test('both editor starts capture edits before settings and freeze revoked owner 
         const service = server(), persistence = host(kind, dir, service);
         const initial = fixtures();
         initial.decks[1].cards = [{ name: 'Reserva local', count: 1, board: 'Main' }];
+        initial.decks.push({ id: 'linked', name: 'Deck vinculado', cards: [{ name: 'Reserva vinculada', count: 1, board: 'Main' }] });
         await persistence.write(initial);
         let opened = await persistence.open();
         await opened.sync.signIn();
@@ -494,17 +495,17 @@ test('both editor starts capture edits before settings and freeze revoked owner 
 
         // Deleting a still-linked deck before the settings are opened warns
         // of the future remote deletion and persists the tombstone offline.
-        await opened.sync.enroll('private', true);
+        await opened.sync.enroll('linked', true);
         await opened.sync.sync();
-        await opened.view.switchDeck('private');
+        await opened.view.switchDeck('linked');
         saved = await persistence.disk();
-        const privateId = saved.decks.find(deck => deck.id === 'private').syncId;
+        const linkedId = saved.decks.find(deck => deck.id === 'linked').syncId;
         opened = await persistence.open('alice', false);
         await opened.view.deleteDeck();
         saved = await persistence.disk();
         assert.match(persistence.confirmations.at(-1), /próxima sincronização/);
-        assert.equal(saved.editorSync.scopes[key].entries[privateId].deleted, true);
-        assert.equal(saved.editorSync.scopes[key].entries[privateId].draft, null);
+        assert.equal(saved.editorSync.scopes[key].entries[linkedId].deleted, true);
+        assert.equal(saved.editorSync.scopes[key].entries[linkedId].draft, null);
     }
 });
 
