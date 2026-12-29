@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { webcrypto, createHash } = require('node:crypto');
 
 const extension = path.join(__dirname, 'dist');
 const read = name => readFileSync(path.join(extension, name), 'utf8');
@@ -14,13 +15,45 @@ function unitEnvironment(fetch, extras = {}) {
   const context = vm.createContext({
     HTMLElement: class {},
     window: { addEventListener() {} },
-    URL, URLSearchParams, Headers, AbortSignal, TextEncoder, TextDecoder, fetch, ...extras,
+    URL, URLSearchParams, Headers, AbortSignal, TextEncoder, TextDecoder, crypto: webcrypto, fetch, ...extras,
   });
   const bundle = read('app.js');
   const start = bundle.lastIndexOf('start().catch(reportError);');
-  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible};\n})();', context);
+  vm.runInContext(bundle.slice(0, start) + 'globalThis.api = {readBackup, requestUrl, start, validatePortableSnapshot, SNAPSHOT_BYTE_LIMIT, MiauDecksPlugin, importBackup, mergeBackupDecks, artPreference, visualFaces, quoteKey, copyArtwork, autoRoles, assignedRoles, quoteMyp, mypProductUrl, providerLink, parseDeckText, serializeDeckTxt, readDeckTxt, looseCardSnapshot, commanderEligible, MiauDecksView, loadBrowserSecrets, saveBrowserSecrets, catalogMatch, readBrowserDeckLayout, browserArtUpgrade};\n})();', context);
   return context.api;
 }
+
+test('browser layout defaults safely and accepts only bounded zoom steps', () => {
+  const { readBrowserDeckLayout } = unitEnvironment(async()=>{throw Error('unexpected network');});
+  const read = text => JSON.parse(JSON.stringify(readBrowserDeckLayout({ getItem: () => text })));
+  assert.deepEqual(read(null), { detailsOpen: true, zoom: 100 });
+  assert.deepEqual(read('{'), { detailsOpen: true, zoom: 100 });
+  assert.deepEqual(read('{"detailsOpen":false,"zoom":150}'), { detailsOpen: false, zoom: 150 });
+  assert.deepEqual(read('{"detailsOpen":0,"zoom":999}'), { detailsOpen: true, zoom: 100 });
+  assert.deepEqual(read('{"detailsOpen":false,"zoom":"125"}'), { detailsOpen: false, zoom: 100 });
+});
+
+test('browser art zoom chooses only supplied, safe variants of the same face', () => {
+  const { browserArtUpgrade } = unitEnvironment(async()=>{throw Error('unexpected network');});
+  const small='https://cards.scryfall.io/small/front/a/b/exact.jpg?1';
+  const normal='https://cards.scryfall.io/normal/front/a/b/exact.jpg?1';
+  const large='https://cards.scryfall.io/large/front/a/b/exact.jpg?1';
+  const row={name:'Carta'};
+  const card={name:'Carta',image_uris:{small,normal,large}};
+  assert.equal(browserArtUpgrade(row,card,small,130),'');
+  assert.equal(browserArtUpgrade(row,card,small,250),normal);
+  assert.equal(browserArtUpgrade(row,card,small,500),large);
+  assert.equal(browserArtUpgrade(row,card,normal,100),'','never downgrade');
+  assert.equal(browserArtUpgrade(row,{...card,image_uris:{small,normal:'https://cards.scryfall.io/normal/back/a/b/exact.jpg?1'}},small,250),'');
+  assert.equal(browserArtUpgrade(row,{...card,image_uris:{small,normal:'https://example.invalid/normal/front/a/b/exact.jpg?1'}},small,250),'');
+  assert.equal(browserArtUpgrade(row,{...card,image_uris:{small,normal:normal.replace('exact','other')}},small,250),'');
+  assert.equal(browserArtUpgrade(row,{...card,image_uris:{small}},small,250),'','no guessed URL');
+  const oracle='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', printing='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const alternateSmall=small.replace('exact','alternate'), alternateNormal=normal.replace('exact','alternate');
+  const preferred={...row,preferredArt:{oracleId:oracle,printingId:printing,images:[{name:'Carta',small:alternateSmall,normal:alternateNormal}]}};
+  assert.equal(browserArtUpgrade(preferred,{...card,oracle_id:oracle},alternateSmall,250),alternateNormal,'preferred printing remains selected');
+  assert.equal(browserArtUpgrade(preferred,{...card,oracle_id:oracle},alternateSmall,500),alternateNormal,'never fallback to another printing');
+});
 
 test('TXT roundtrip, strict attached file and eligible modal double-faced commander', async () => {
     const api=unitEnvironment(async()=>{throw Error('unexpected network');});
@@ -160,6 +193,8 @@ test('explicit clipboard copy writes selected art as PNG, not URL, and rejects f
 test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   const manifest = JSON.parse(read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
+  const officialId=createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex').slice(0,32).replace(/[0-9a-f]/g,c=>String.fromCharCode(97+parseInt(c,16)));
+  assert.equal(officialId,'cnbinjamhphejlildolmjigcnnhbogok');
   assert.equal(manifest.name, 'Miau Decks');
   assert.equal(manifest.description, 'Gerenciador visual de decks de Magic: The Gathering.');
   assert.ok(manifest.description.length <= 132);
@@ -188,9 +223,9 @@ test('MV3 has fixed hosts, no popup and no Obsidian workspace code', () => {
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.content_scripts, undefined);
   assert.deepEqual(manifest.permissions, ['storage']);
-  // Only the data and consent marker use local storage; keys use session storage.
+  // Decks and consent plus explicitly remembered bounded keys fit local storage.
   const { SNAPSHOT_BYTE_LIMIT } = unitEnvironment();
-  const disclosureBytes = Buffer.byteLength('miau-decks-privacy' + JSON.stringify({ version: 1, accepted: true }));
+  const disclosureBytes = Buffer.byteLength('miau-decks-privacy' + JSON.stringify({ version: 2, accepted: true }));
   assert.ok(SNAPSHOT_BYTE_LIMIT + Buffer.byteLength('miau-decks-data') + disclosureBytes < 10485760);
   assert.deepEqual(manifest.host_permissions.sort(), [
     'https://api.bcb.gov.br/*', 'https://api.reefapi.com/*', 'https://api.scryfall.com/*',
@@ -239,6 +274,107 @@ test('decline reads only consent marker, not decks or session keys', async () =>
   await opening;
   assert.deepEqual(reads, ['miau-decks-privacy']);
   assert.deepEqual(writes, []);
+});
+
+
+test('catalogue resolves flavour and face aliases without modifying saved rows', async () => {
+  const {MiauDecksView,visualFaces,catalogMatch} = unitEnvironment();
+  const make=(name,type,id,extra={})=>({object:'card',name,type_line:type,id,oracle_id:id,image_uris:{small:'https://cards.scryfall.io/small/front/'+id+'.png'},...extra});
+  const alternate=make('Canonical Enchantment','Enchantment','a',{flavor_name:"Hero's Rage"});
+  const adventure=make('Murderous Rider // Swift End','Creature — Zombie Knight // Instant — Adventure','b',{card_faces:[{name:'Murderous Rider'},{name:'Swift End'}]});
+  const single=make('Canonical Land','Land','c',{flavor_name:'Alias missing from collection'});
+  const wrong=make('Unrelated','Artifact','d');
+  const canonical={...alternate,id:'a-normal',flavor_name:undefined};
+  const saved=[
+    {name:"Hero's Rage",count:2,board:'Main',owned:1,note:'keep'},
+    {name:'Murderous Rider',count:1,board:'Main'},
+    {name:'Alias missing from collection',count:1,board:'Main'},
+    {name:'Unknown name',count:1,board:'Main'},
+    {name:'Canonical Enchantment',count:1,board:'Sideboard'},
+  ];
+  const before=JSON.stringify(saved);
+  const calls=[];
+  const view=new MiauDecksView({root:{},app:{}},{});
+  view.deck=saved;
+  view.scry=async args=>{
+    const u=new URL(args.url);calls.push(u.pathname==='/cards/named'?u.searchParams.get('fuzzy'):u.pathname);
+    if(u.pathname==='/cards/collection')return {data:[alternate,adventure,canonical,null]};
+    if(u.searchParams.get('fuzzy')==='Alias missing from collection')return single;
+    return wrong;
+  };
+  await view.enrichCategories();
+  assert.equal(view.cache.get("hero's rage"),alternate);
+  assert.equal(view.cache.get('murderous rider'),adventure);
+  assert.equal(view.cache.get('alias missing from collection'),single);
+  assert.equal(view.cache.get('canonical enchantment'),canonical);
+  assert.equal(view.cache.has('unknown name'),false,'do not accept unrelated fuzzy response');
+  assert.equal(view.displayCategory(saved[0]),'Encantamentos');
+  assert.equal(view.displayCategory(saved[1]),'Criaturas');
+  assert.equal(view.displayCategory(saved[2]),'Terrenos');
+  assert.equal(view.displayCategory(saved[4]),'Sideboard');
+  assert.equal(visualFaces(saved[0],view.cache.get("hero's rage"),'small')[0].url,alternate.image_uris.small);
+  assert.equal(catalogMatch("Hero's Rage",[alternate,{...alternate,oracle_id:'another'}]),null);
+  assert.equal(JSON.stringify(saved),before);
+  await view.enrichCategories();
+  assert.deepEqual(calls.filter(n=>!n.startsWith('/')),['Alias missing from collection','Unknown name']);
+  // A card that was unresolved earlier can be resolved on explicit click.
+  view.scry=async()=>({...wrong,flavor_name:'Unknown name'});
+  const ui=[];
+  view.closeArtPicker=()=>{};
+  view.refreshListPresentation=()=>ui.push('grid');
+  view.refreshTokens=async()=>{};
+  view.showDetail=(card,row)=>{ui.push('detail');assert.equal(row,saved[3]);assert.equal(card.name,'Unrelated');};
+  await view.selectRow(saved[3]);
+  assert.deepEqual(ui,['grid','detail']);
+  assert.equal(view.displayCategory(saved[3]),'Artefatos');
+  assert.equal(JSON.stringify(saved),before);
+});
+
+test('profile-only key opt-in survives fresh session and never silently persists legacy session keys', async () => {
+  const copy=x=>JSON.parse(JSON.stringify(x));
+  const area=initial=>{
+    let data=copy(initial),ignore=false;
+    return {access:[],ignoreWrites(v){ignore=v;},async get(k){return k in data?{[k]:copy(data[k])}:{};},
+      async set(v){if(!ignore)Object.assign(data,copy(v));},async remove(k){delete data[k];},
+      async setAccessLevel(v){this.access.push(v.accessLevel);},snapshot(){return copy(data);}};
+  };
+  const legacy={myp:'fixture-myp',reef:'fixture-reef'};
+  const initial={decks:[{id:'old',name:'Deck da versão anterior',cards:[{name:'Carta existente',count:2,board:'Main',owned:1,note:'keep'}]}],activeDeckId:'old'};
+  const local=area({'miau-decks-data':initial,'miau-decks-privacy':{version:1,accepted:true}}),session=area({'miau-decks-session-keys':legacy});
+  const chrome={storage:{local,session}};
+  const api=unitEnvironment(undefined,{chrome});
+  const oldStore=new api.MiauDecksPlugin();
+  await oldStore.loadSettings();
+  oldStore.decks.push({id:'new',name:'Deck criado antes da atualização',cards:[{name:'Outra carta',count:1,board:'Main',owned:1}]});
+  await oldStore.persistDecks('new');
+  const savedDecks=copy(local.snapshot()['miau-decks-data']);
+  const previous=await api.loadBrowserSecrets();
+  assert.equal(previous.remember,false);assert.deepEqual(copy(previous.keys),legacy);
+  assert.equal(local.snapshot()['miau-decks-local-keys'],undefined,'reading old session is not consent to persist');
+  local.ignoreWrites(true);
+  await assert.rejects(api.saveBrowserSecrets(legacy,true),/confirmar as chaves/);
+  assert.deepEqual(session.snapshot()['miau-decks-session-keys'],legacy,'failed profile write preserves old session');
+  local.ignoreWrites(false);
+  await api.saveBrowserSecrets(legacy,true);
+  assert.deepEqual(local.snapshot()['miau-decks-local-keys'],legacy);
+  assert.equal(session.snapshot()['miau-decks-session-keys'],undefined);
+  const fresh=unitEnvironment(undefined,{chrome:{storage:{local,session:area({})}}});
+  const remembered=await fresh.loadBrowserSecrets();
+  const newStore=new fresh.MiauDecksPlugin();
+  await newStore.loadSettings();
+  assert.equal(newStore.activeDeckId,'new');
+  assert.deepEqual(copy(newStore.decks),savedDecks.decks);
+  assert.deepEqual(local.snapshot()['miau-decks-data'],savedDecks);
+  assert.doesNotMatch(JSON.stringify(savedDecks),/fixture-myp|fixture-reef|local-keys/);
+  assert.equal(remembered.remember,true);assert.deepEqual(copy(remembered.keys),legacy);
+  assert.ok(local.access.every(v=>v==='TRUSTED_CONTEXTS'));
+  await api.saveBrowserSecrets({myp:'',reef:legacy.reef},false);
+  assert.equal(local.snapshot()['miau-decks-local-keys'],undefined);
+  assert.deepEqual(copy((await api.loadBrowserSecrets()).keys),{myp:'',reef:legacy.reef});
+  await api.saveBrowserSecrets({myp:'',reef:''},true);
+  assert.equal(local.snapshot()['miau-decks-local-keys'],undefined);
+  assert.deepEqual(copy((await api.loadBrowserSecrets()).keys),{myp:'',reef:''});
+  assert.deepEqual(local.snapshot()['miau-decks-data'],savedDecks);
 });
 
 test('backup supports current and legacy Obsidian data and projects only supported fields', () => {
@@ -483,6 +619,175 @@ test('import rejects oversized, ambiguous and non-UTF-8 data before confirmation
   assert.equal(backend.writes, 3);
 });
 
+test('additive backup keeps current data, skips exact IDs and preserves divergent owned/art copies', async () => {
+  const { readBackup, mergeBackupDecks } = unitEnvironment();
+  const local = diskFixture();
+  local.settings = { maxSimilar: 9, splitRatio: 52 };
+  local.activeDeckId = 'two';
+  local.priceQuotes = { 'myp|id': { at: 1, value: 'R$ 3,50' } };
+  const incoming = {
+    decks: [
+      cloneJson(local.decks[1]), // exact duplicate
+      { id: 'three', name: 'Novo deck', cards: [{ name: 'Carta A', count: 2, owned: 1, board: 'Considering', note: 'nota', functions: ['draw'] }] },
+      { id: 'one', name: 'Deck A', cards: [{ name: 'Carta', count: 3, board: 'Main', owned: 2, note: 'outra versão',
+        preferredArt: {
+          oracleId: '00000000-0000-4000-8000-000000000001', printingId: '00000000-0000-4000-8000-000000000002',
+          edition: 'Teste', collector: '2',
+          images: [{ name: 'Carta', normal: 'https://cards.scryfall.io/normal/front/a/b/00000000-0000-4000-8000-000000000002.jpg', small: '', large: '' }],
+        },
+      }] },
+      { id: 'four', name: 'Deck B', cards: [] }, // different ID, not silently merged
+    ],
+    activeDeckId: 'three', settings: { maxSimilar: 3, mypSecret: 'ignored', reefSecret: 'ignored' },
+    priceQuotes: { 'liga|id': { value: 'R$ 9,00', at: 2 } },
+    exchange: { quote: null, attemptedDay: '2000-01-01' },
+    keys: { myp: 'ignored-secret' },
+  };
+  const originals = cloneJson(local);
+  const imported = readBackup(JSON.stringify(incoming), { decksOnly: true });
+  assert.deepEqual(Object.keys(imported), ['decks']);
+  const plan = await mergeBackupDecks(local, imported);
+  const data = cloneJson(plan.data);
+  assert.equal(plan.added, 3);
+  assert.equal(plan.skipped, 1);
+  assert.equal(plan.conflicts, 1);
+  assert.deepEqual(data.decks.slice(0, 2), originals.decks);
+  assert.equal(data.activeDeckId, originals.activeDeckId);
+  assert.deepEqual(data.settings, originals.settings);
+  assert.deepEqual(data.priceQuotes, originals.priceQuotes);
+  assert.deepEqual(data.exchange, originals.exchange);
+  assert.deepEqual(data.decks.find(deck => deck.id === 'three'), incoming.decks[1]);
+  assert.deepEqual(data.decks.find(deck => deck.id === 'four'), incoming.decks[3]);
+  const conflict = data.decks.find(deck => deck.id.startsWith('backup-'));
+  assert.ok(conflict && conflict.name.endsWith('(cópia do backup)'));
+  assert.notEqual(conflict.id, incoming.decks[2].id);
+  assert.deepEqual(conflict.cards, incoming.decks[2].cards);
+  assert.doesNotMatch(JSON.stringify(data), /ignored-secret|mypSecret|reefSecret|R\$ 9,00/);
+  assert.deepEqual(local, originals);
+  const repeated = await mergeBackupDecks(data, imported);
+  assert.equal(repeated.added, 0);
+  assert.equal(repeated.skipped, incoming.decks.length);
+  assert.deepEqual(cloneJson(repeated.data), data);
+
+  // A conflict-copy ID occupied by unrelated data may not overwrite it.
+  const collision = cloneJson(local);
+  collision.decks.push({ id: conflict.id, name: 'Independente', cards: [] });
+  const collisionPlan = await mergeBackupDecks(collision, imported);
+  assert.deepEqual(cloneJson(collisionPlan.data.decks.slice(0, collision.decks.length)), collision.decks);
+  assert.ok(collisionPlan.data.decks.some(deck => deck.id === conflict.id + '-2'));
+  assert.throws(() => readBackup(JSON.stringify({ deck: [] }), { decksOnly: true }), /lista de decks/);
+  assert.throws(() => readBackup(JSON.stringify({ decks: [], deck: [] }), { decksOnly: true }), /lista de decks/);
+  const malformed = cloneJson(incoming);
+  malformed.decks[1].cards[0].unknownSecret = 'never persist';
+  assert.throws(() => readBackup(JSON.stringify(malformed), { decksOnly: true }), /inválido/);
+  const full = diskFixture();
+  full.decks = Array.from({length: 200}, (_, i) => ({ id: 'deck-' + i, name: 'Deck ' + i, cards: [] }));
+  full.activeDeckId = 'deck-0';
+  await assert.rejects(mergeBackupDecks(full, { decks: [{ id: 'extra', name: 'Extra', cards: [] }] }), /limite/);
+});
+
+test('additive JSON import confirms counts, uses checked storage and never changes keys/settings', async () => {
+  const original = diskFixture();
+  original.settings = { maxSimilar: 9, splitRatio: 52 };
+  original.priceQuotes = { 'myp|id': { at: 1, value: 'R$ 3,50', label: '' } };
+  original.activeDeckId = 'two';
+  const backend = storageFixture(original), notices = [], confirmations = [];
+  let reloads = 0, recoveries = 0, accept = true, store;
+  const status = {
+    replaceChildren() {},
+    createDiv(options) { notices.push(options.text); return { remove() {} }; },
+  };
+  const file = data => {
+    const bytes = Buffer.from(JSON.stringify(data), 'utf8');
+    return { size: bytes.length, arrayBuffer: async () => Uint8Array.from(bytes).buffer };
+  };
+  const { importBackup, MiauDecksPlugin } = unitEnvironment(undefined, {
+    chrome: { storage: { local: backend } },
+    window: { addEventListener() {}, confirm(message) { confirmations.push(message); return accept; } },
+    document: { querySelectorAll: () => [], querySelector: () => status },
+    location: { reload() { reloads++; } },
+    setTimeout() {},
+  });
+  store = new MiauDecksPlugin();
+  store.showStorageFailure = () => { recoveries++; };
+  await store.loadSettings();
+  store.sessionSecrets = { myp: 'local-key', reef: 'local-reef' };
+  store.rememberSecrets = true;
+  const incoming = {
+    decks: [cloneJson(original.decks[1]), { id: 'one', name: 'Outra versão', cards: [{ name: 'Carta', count: 2, owned: 1 }] }],
+    settings: { maxSimilar: 3, mypSecret: 'never-use' }, activeDeckId: 'one', priceQuotes: {},
+  };
+  // A declined confirmation or duplicate-only file cannot write.
+  accept = false;
+  await importBackup(file(incoming), store, 'merge');
+  assert.equal(confirmations.length, 1);
+  assert.match(confirmations[0], /1 deck/);
+  assert.match(confirmations[0], /1 versão/);
+  assert.match(confirmations[0], /1 duplicado/);
+  assert.equal(backend.writes, 0);
+  assert.equal(store.importing, false);
+  accept = true;
+  await importBackup(file({ decks: [cloneJson(original.decks[0])] }), store, 'merge');
+  assert.equal(confirmations.length, 1);
+  assert.equal(backend.writes, 0);
+  assert.match(notices.at(-1), /Nenhum deck novo/);
+  await importBackup(file(incoming), store, 'merge');
+  assert.equal(confirmations.length, 2);
+  assert.equal(backend.writes, 1);
+  assert.equal(reloads, 1);
+  const persisted = backend.persisted();
+  assert.deepEqual(persisted.decks.slice(0, 2), original.decks);
+  assert.deepEqual(persisted.settings, original.settings);
+  assert.deepEqual(persisted.priceQuotes, original.priceQuotes);
+  assert.equal(persisted.activeDeckId, original.activeDeckId);
+  assert.deepEqual(cloneJson(store.sessionSecrets), { myp: 'local-key', reef: 'local-reef' });
+  assert.equal(store.rememberSecrets, true);
+  assert.equal(recoveries, 0);
+
+  // A failed write/readback has uncertain outcome; block stale writes, and do
+  // not claim success or that unconfirmed data was durably preserved.
+  const fresh = new MiauDecksPlugin();
+  fresh.showStorageFailure = () => { recoveries++; };
+  await fresh.loadSettings();
+  backend.ignoreWrite = true;
+  const before = backend.persisted();
+  await importBackup(file({ decks: [{ id: 'extra', name: 'Extra', cards: [] }] }), fresh, 'merge');
+  assert.equal(fresh.storageFailed, true);
+  assert.equal(fresh.replacing, false);
+  assert.equal(recoveries, 1);
+  assert.equal(reloads, 1);
+  assert.deepEqual(backend.persisted(), before);
+});
+
+test('additive JSON import refuses stale local snapshot while planning a conflict copy', async () => {
+  const original = diskFixture();
+  const backend = storageFixture(original), notices = [];
+  let store, confirmations = 0;
+  const status = { replaceChildren() {}, createDiv(options) { notices.push(options.text); return { remove() {} }; } };
+  const { importBackup, MiauDecksPlugin } = unitEnvironment(undefined, {
+    chrome: { storage: { local: backend } },
+    crypto: { subtle: { async digest(...args) {
+      store.decks[0].name = 'Edição local concorrente';
+      store.saveQueue = Promise.resolve();
+      return webcrypto.subtle.digest(...args);
+    } } },
+    window: { addEventListener() {}, confirm() { confirmations++; return true; } },
+    document: { querySelectorAll: () => [], querySelector: () => status },
+    location: { reload() { assert.fail('must not reload'); } },
+    setTimeout() {},
+  });
+  store = new MiauDecksPlugin();
+  await store.loadSettings();
+  const bytes = Buffer.from(JSON.stringify({ decks: [{ id: 'one', name: 'Outra versão', cards: [] }] }));
+  await importBackup({ size: bytes.length, arrayBuffer: async () => Uint8Array.from(bytes).buffer }, store, 'merge');
+  assert.equal(confirmations, 0);
+  assert.equal(backend.writes, 0);
+  assert.deepEqual(backend.persisted(), original);
+  assert.equal(store.decks[0].name, 'Edição local concorrente');
+  assert.equal(store.importing, false);
+  assert.match(notices.at(-1), /dados locais foram preservados/);
+});
+
 test('preferred art round-trips without changing card identity or price, malformed art is rejected', async () => {
   const { artPreference, visualFaces, quoteKey, readBackup, validatePortableSnapshot } = unitEnvironment();
   const id = n => 'aaaaaaaa-aaaa-aaaa-aaaa-' + String(n).padStart(12, '0');
@@ -568,11 +873,16 @@ const cards = [
   card('Líder de Teste', 'Legendary Creature — Cat', 1),
   card('Terreno de Teste', 'Basic Land', 2),
   card('Sugestão de Teste', 'Legendary Creature — Cat', 3),
-  card('Pilha A', 'Creature — Cat', 101),
+  zoomArtCard('Pilha A', 101),
   card('Pilha B', 'Creature — Cat', 102),
   { ...card('Pilha C sem arte', 'Creature — Cat', 103), image_uris: undefined },
-  card('Pilha D', 'Creature — Cat', 104),
+  zoomArtCard('Pilha D', 104),
 ];
+function zoomArtCard(name, index) {
+  const original=card(name,'Creature — Cat',index);
+  return {...original,image_uris:Object.fromEntries(['small','normal','large'].map(size=>[size,'https://cards.scryfall.io/'+size+'/front/test-'+index+'.png']))};
+}
+
 function card(name, type, index) {
   const image = 'https://cards.scryfall.io/normal/front/test-' + index + '.png';
   return {
@@ -706,6 +1016,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await intercept(context, requests, allRequests);
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const appUrl = new URL('/app.html', worker.url()).href;
+    assert.equal(await worker.evaluate(()=>chrome.runtime.id),'cnbinjamhphejlildolmjigcnnhbogok');
     assert.equal(await worker.evaluate(() => chrome.storage.local.QUOTA_BYTES), 10485760);
     const fixtureData = {
       decks: [{ id: 'consent-fixture', name: 'Deck privado antes do aceite',
@@ -716,7 +1027,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await worker.evaluate(async data => {
       await chrome.storage.local.set({
         'miau-decks-data': data,
-        'miau-decks-privacy': { version: 0, accepted: true },
+        'miau-decks-privacy': { version: 1, accepted: true },
       });
     }, fixtureData);
     const opened = context.waitForEvent('page');
@@ -733,7 +1044,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(allRequests.length, 0, 'decline does not request data');
     const declined = await worker.evaluate(() => chrome.storage.local.get(['miau-decks-data', 'miau-decks-privacy']));
     assert.deepEqual(declined['miau-decks-data'], fixtureData);
-    assert.deepEqual(declined['miau-decks-privacy'], { version: 0, accepted: true });
+    assert.deepEqual(declined['miau-decks-privacy'], { version: 1, accepted: true });
     // Clear only the synthetic deck, then explicitly consent and run the original flow.
     await worker.evaluate(() => chrome.storage.local.remove('miau-decks-data'));
     await click('Rever aviso de privacidade');
@@ -742,7 +1053,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByRole('button', { name: 'Importar deck', exact: true }).waitFor();
     assert.deepEqual(
       (await worker.evaluate(() => chrome.storage.local.get('miau-decks-privacy')))['miau-decks-privacy'],
-      { version: 1, accepted: true },
+      { version: 2, accepted: true },
     );
     // The standalone catalogue is independent of deck selection and storage.
     const beforeLoose = await page.evaluate(async () =>
@@ -840,6 +1151,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const gearBox=await gear.boundingBox();assert.ok(Math.abs(gearBox.width-gearBox.height)<=1);
     await click('Ajustes');
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
+    await page.getByLabel('Guardar chaves neste navegador', { exact: true }).check();
     await click('Salvar ajustes');
     await page.locator('.miau-decks-price').filter({ hasText: 'MYP Cards' })
       .getByRole('button', { name: 'Consultar', exact: true }).click();
@@ -881,7 +1193,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     const beforeAnalysis = await page.evaluate(async () =>
       (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await click('Análise do deck');
-    const analysis = page.locator('dialog.browser-modal-explicit-dismissal');
+    const analysis = page.locator('dialog.browser-modal-explicit-dismissal').filter({has:page.locator('.miau-decks-analysis')});
     await analysis.getByText('Visão geral').waitFor();
     const closeAnalysis = analysis.getByRole('button', { name: 'Fechar análise', exact: true });
     const hit = await closeAnalysis.boundingBox();
@@ -901,6 +1213,15 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     }));
     await analysis.getByRole('button', { name: 'Funções', exact: true }).click();
     await analysis.getByRole('button', { name: /Compra de cartas:/ }).click();
+    await analysis.getByRole('button',{name:'Ver carta Líder de Teste',exact:true}).click();
+    const roleZoom=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-rules')});
+    await roleZoom.getByRole('heading',{name:'Líder de Teste',exact:true}).waitFor();
+    await roleZoom.getByText('Flying. Draw a card.',{exact:true}).waitFor();
+    await roleZoom.getByRole('link',{name:'Ver na LigaMagic · Líder de Teste'}).waitFor();
+    const roleBounds=await roleZoom.boundingBox();
+    await page.mouse.click(Math.max(1,roleBounds.x-6),roleBounds.y+roleBounds.height/2);
+    await roleZoom.waitFor({state:'hidden'});
+    await analysis.getByRole('button',{name:'Ver carta Líder de Teste',exact:true}).waitFor();
     await analysis.getByRole('button', { name: 'Editar funções de Líder de Teste' }).click();
     const roleEditor = page.locator('dialog').filter({has:page.locator('.miau-decks-role-editor')});
     await roleEditor.waitFor();
@@ -930,6 +1251,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await duplicate.close();
 
     await click('Pilha');
+    await page.getByRole('button',{name:'Fechar detalhes',exact:true}).click();
+    await page.getByRole('button',{name:'Aumentar cartas',exact:true}).click();
     await page.close();
     const reopened = context.waitForEvent('page');
     await worker.evaluate(() => openDecks());
@@ -937,7 +1260,13 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText(/1\/4 na coleção/).waitFor();
     assert.equal(await page.getByRole('button',{name:'Pilha',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('.miau-decks-list').getAttribute('data-pile-density'),'wide');
+    assert.equal(await page.locator('.miau-decks-detail').isVisible(),false,'closed inspector persists across tabs');
+    assert.equal(await page.locator('.browser-decks-zoom-value').textContent(),'125%','zoom persists across tabs');
+    await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
+    await page.locator('.miau-decks-detail').getByRole('heading',{name:'Líder de Teste',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Diminuir cartas',exact:true}).click();
     await click('Grade');
+    const beforeUpdate=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
     await context.close();
 
     await launch();
@@ -945,6 +1274,7 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     page = await context.newPage();
     await page.goto(appUrl);
     await page.getByText(/1\/4 na coleção/).waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeUpdate,'same extension path/profile keeps all decks through restart');
     await page.locator('.miau-decks-card-tile[aria-label="Líder de Teste"]').click();
     await page.getByText('Nota que sobrevive ao navegador', { exact: true }).waitFor();
     await page.getByText('Arte preferida · Edição de teste #42 (visual apenas)', { exact: true }).waitFor();
@@ -952,7 +1282,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await page.getByText(/3,50/).waitFor();
     assert.deepEqual(requests, ['fixture-session-token'], 'cached price must not make another request');
     await click('Ajustes');
-    assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), '');
+    assert.equal(await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).inputValue(), 'fixture-session-token');
+    assert.equal(await page.getByLabel('Guardar chaves neste navegador', { exact: true }).isChecked(),true);
     const backupSettings=page.getByRole('dialog',{name:'Ajustes do Miau Decks'});
     assert.equal(await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Exportar backup',exact:true}).count(),0);
     assert.equal(await page.locator('.miau-decks-toolbar').getByRole('button',{name:'Importar backup',exact:true}).count(),0);
@@ -978,9 +1309,29 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await click('Salvar');
     await page.getByRole('option', { name: 'Título intermediário' }).waitFor({ state: 'attached' });
 
+    // Real additive menu: importing a divergent version of this same ID must
+    // keep the renamed local deck, active selection, quote cache and key.
+    const beforeMerge=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const additive={...exported,decks:[...exported.decks,{id:'external-fixture-deck',name:'Deck externo do backup',cards:[]}]};
     await click('Ajustes');
     await backupSettings.getByRole('button',{name:'Importar backup',exact:true}).click();
-    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · importar backup',exact:true}).waitFor();
+    const mergeChooser=page.waitForEvent('filechooser');
+    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · adicionar decks (manter atuais)',exact:true}).click();
+    page.once('dialog', dialog => dialog.accept());
+    await (await mergeChooser).setFiles({name:'merge.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(additive))});
+    await page.getByRole('option',{name:'Deck externo do backup',exact:true}).waitFor({state:'attached'});
+    const afterMerge=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    assert.equal(afterMerge.activeDeckId,beforeMerge.activeDeckId);
+    assert.deepEqual(afterMerge.decks.slice(0,beforeMerge.decks.length),beforeMerge.decks);
+    assert.deepEqual(afterMerge.settings,beforeMerge.settings);
+    assert.deepEqual(afterMerge.priceQuotes,beforeMerge.priceQuotes);
+    const mergedCopy=afterMerge.decks.find(deck=>deck.id.startsWith('backup-'));
+    assert.ok(mergedCopy&&mergedCopy.name.endsWith('(cópia do backup)'));
+    assert.deepEqual(mergedCopy.cards,exported.decks[0].cards);
+    await click('Ajustes');
+    assert.equal(await page.getByLabel('Token MYP Cards (opcional)',{exact:true}).inputValue(),'fixture-session-token');
+    await backupSettings.getByRole('button',{name:'Importar backup',exact:true}).click();
+    await backupSettings.locator('.browser-menu').getByRole('button',{name:'JSON · substituir biblioteca',exact:true}).waitFor();
     await page.keyboard.press('Escape');
     const input = backupSettings.locator('input[aria-label="Arquivo backup JSON"]');
     await input.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
@@ -1232,12 +1583,64 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     await second.press('Space');
     await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    // Closing the inspector expands the *real* pile/list, and zoom is CSS-only.
+    const layoutControls=page.getByRole('group',{name:'Zoom das cartas'});
+    const layoutList=page.locator('.miau-decks-list');
+    const layoutMain=page.locator('.miau-decks-main');
+    const layoutZoom=layoutControls.locator('.browser-decks-zoom-value');
+    const bigger=layoutControls.getByRole('button',{name:'Aumentar cartas',exact:true});
+    const smaller=layoutControls.getByRole('button',{name:'Diminuir cartas',exact:true});
+    const beforeLayout=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    const widthOpen=await layoutList.evaluate(el=>el.clientWidth);
+    await first.evaluate(el=>{el.dataset.layoutFixture='same-card';});
+    await pileDetail.getByRole('button',{name:'Fechar detalhes',exact:true}).click();
+    assert.equal(await pileDetail.isVisible(),false);
+    assert.equal(await page.locator('.miau-decks-splitter').isVisible(),false);
+    assert.equal(await page.getByRole('button',{name:'Abrir detalhes',exact:true}).count(),0);
+    assert.equal(await second.evaluate(el=>document.activeElement===el),true,'closing X restores focus to selected card');
+    const closedWidth=await layoutList.evaluate(el=>el.clientWidth);
+    assert.ok(closedWidth>widthOpen,'pile gains the former inspector width');
+    assert.ok(Math.abs(closedWidth-await layoutMain.evaluate(el=>el.clientWidth))<20,'list spans full available main width');
+    const normalWidth=await first.evaluate(el=>el.offsetWidth);
+    await bigger.click();
+    assert.equal(await layoutZoom.textContent(),'125%');
+    assert.ok(await first.evaluate(el=>el.offsetWidth)>normalWidth,'zoom grows actual pile artwork');
+    assert.equal(await first.getAttribute('data-layout-fixture'),'same-card','zoom does not reconstruct tiles');
+    await smaller.click();
+    assert.equal(await layoutZoom.textContent(),'100%');
+    assert.equal(await first.evaluate(el=>el.offsetWidth),normalWidth);
+    await smaller.click();
+    assert.equal(await layoutZoom.textContent(),'75%');
+    assert.equal(await smaller.isDisabled(),true);
+    assert.ok(await first.evaluate(el=>el.offsetWidth)<normalWidth);
+    for(let i=0;i<5;i++)await bigger.click();
+    assert.equal(await layoutZoom.textContent(),'200%');
+    assert.equal(await bigger.isDisabled(),true);
+    for(let i=0;i<4;i++)await smaller.click();
+    assert.equal(await layoutZoom.textContent(),'100%');
+    assert.equal(await first.getAttribute('data-layout-fixture'),'same-card');
+    const previousLayoutViewport=page.viewportSize();
+    await page.setViewportSize({width:650,height:800});
+    assert.equal(await pileDetail.isVisible(),false);
+    assert.ok(Math.abs(await layoutList.evaluate(el=>el.clientHeight)-await layoutMain.evaluate(el=>el.clientHeight))<20,'collapsed mobile pane has no empty second row');
+    if(previousLayoutViewport)await page.setViewportSize(previousLayoutViewport);
+    await second.press('Enter');
+    await pileDetail.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
+    assert.equal(await pileDetail.getByRole('button',{name:'Fechar detalhes',exact:true}).isVisible(),true);
+    assert.equal(await second.evaluate(el=>document.activeElement===el),true);
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),beforeLayout,'visual preferences never change deck data');
     const pilePreview=page.locator('dialog').filter({has:page.locator('.miau-decks-zoom-modal')});
     assert.equal(await pilePreview.count(),0);
     await pileDetail.getByRole('button',{name:'Ampliar Pilha B',exact:true}).click();
     await pilePreview.getByRole('heading',{name:'Pilha B',exact:true}).waitFor();
     await pilePreview.getByRole('button',{name:'Fechar visualização',exact:true}).click();
     await click('Grade');assert.equal(await page.locator('.miau-decks-card-grid>.miau-decks-card-tile').count(),6);
+    const gridCard=page.locator('.miau-decks-card-grid>.miau-decks-card-tile[aria-label="Pilha A"]');
+    const gridWidth=await gridCard.evaluate(el=>el.offsetWidth);
+    await bigger.click();
+    assert.ok(await gridCard.evaluate(el=>el.offsetWidth)>=gridWidth,'grid zoom never shrinks artwork');
+    await smaller.click();
+    assert.equal(await gridCard.evaluate(el=>el.offsetWidth),gridWidth);
     await assertReadOnlyTokens();
     assert.deepEqual(requests,['fixture-session-token']);
     const beforeBulk=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
@@ -1248,6 +1651,17 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(await page.getByRole('button',{name:'Líder de Teste',exact:true}).isDisabled(),true);
     assert.equal(await page.getByRole('button',{name:'Terreno de Teste',exact:true}).isDisabled(),true);
     await click('Pilha');
+    assert.equal(await page.getByRole('group',{name:'Seleção de cartas'}).isVisible(),false);
+    assert.equal(await page.locator('.miau-decks-card-tile.is-bulk-mode').count(),0);
+    const pileA=page.getByRole('button',{name:'Pilha A',exact:true});
+    assert.equal(await pileA.getAttribute('aria-pressed'),null);
+    await pileA.scrollIntoViewIfNeeded();
+    assert.ok(await pileA.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.left+12,r.top+12)?.closest('.miau-decks-stack-card')===el;}),'pile title receives the real pointer');
+    await pileA.click({position:{x:12,y:12}});
+    await pileDetail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
+    // Returning to grid restores the unchanged selection, even after browsing
+    // details in the pile. No bulk actions or selected state leak into pile.
+    await click('Grade');
     assert.equal(await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).getAttribute('aria-pressed'),'true');
     assert.equal(await page.getByRole('button',{name:'Selecionar Pilha B',exact:true}).getAttribute('aria-pressed'),'true');
     const bulkDanger=page.getByRole('button',{name:'Remover selecionadas',exact:true});
@@ -1310,5 +1724,150 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+
+test('Chromium zoom upgrades visible art only after decode and X closes the inspector', {
+  skip: process.env.MIAU_UNIT_ONLY === '1', timeout: 30000,
+}, async () => {
+  const { chromium } = require('playwright');
+  const profile = mkdtempSync(path.join(tmpdir(), 'miau-zoom-art-'));
+  let context;
+  let releaseNormal = () => {};
+  const bounded = async (promise, label) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Zoom fixture: ' + label + ' não concluído')), 5000);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
+  // The screenshot interceptor returns 256px SVGs for all URLs. A small
+  // Scryfall fixture must actually have a 146px intrinsic width even in
+  // screenshot mode, or the upgrade correctly considers it sufficient.
+  const artwork = width => ({
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + Math.round(width*88/63) + '"><rect width="100%" height="100%" fill="#d69bc7"/></svg>',
+    contentType: 'image/svg+xml',
+  });
+  try {
+    context = await chromium.launchPersistentContext(profile, {
+      channel: 'chromium', viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1,
+      ignoreDefaultArgs: ['--disable-extensions'],
+      args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension],
+    });
+    const seen = [];
+    await intercept(context, [], seen);
+    const a=cards.find(card=>card.name==='Pilha A').image_uris;
+    const d=cards.find(card=>card.name==='Pilha D').image_uris;
+    await context.route(a.small, route=>route.fulfill(artwork(146)));
+    await context.route(d.small, route=>route.fulfill(artwork(146)));
+    let normalRequests=0, failedRequests=0, normalStartedResolve, normalServedResolve, failureResolve;
+    const normalStarted=new Promise(resolve=>normalStartedResolve=resolve);
+    const normalServed=new Promise(resolve=>normalServedResolve=resolve);
+    const failedStarted=new Promise(resolve=>failureResolve=resolve);
+    const hold=new Promise(resolve=>releaseNormal=resolve);
+    await context.route(a.normal, async route=>{
+      normalRequests++;
+      normalStartedResolve();
+      await hold;
+      await route.fulfill(artwork(488));
+      normalServedResolve();
+    });
+    await context.route(d.normal, async route=>{
+      failedRequests++;
+      await route.abort('failed');
+      failureResolve();
+    });
+    const worker=context.serviceWorkers()[0]??await context.waitForEvent('serviceworker',{timeout:5000});
+    const appUrl=new URL('/app.html',worker.url()).href;
+    await worker.evaluate(async()=>{
+      await chrome.storage.local.set({
+        'miau-decks-privacy': {version:2,accepted:true},
+        'miau-decks-data': {settings:{maxSimilar:6,splitRatio:25},decks:[{id:'zoom-fixture',name:'Zoom sintético',cards:[{name:'Pilha A',count:2,board:'Main',owned:1,note:'Preservar'},{name:'Pilha D',count:1,board:'Main'}]}],activeDeckId:'zoom-fixture',priceQuotes:{},exchange:{quote:null,attemptedDay:''}},
+      });
+    });
+    const page=await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(5000);
+    await page.addInitScript(()=>{
+      window.localStorage.setItem('miau-decks-list-presentation','pile');
+      window.localStorage.setItem('miau-decks-pile-density','compact');
+    });
+    await page.goto(appUrl);
+    const first=page.getByRole('button',{name:'Pilha A',exact:true});
+    const second=page.getByRole('button',{name:'Pilha D',exact:true});
+    const firstImage=first.locator('img'),secondImage=second.locator('img');
+    await firstImage.waitFor({state:'visible'});
+    await secondImage.waitFor({state:'visible'});
+    await bounded(firstImage.evaluate(img=>img.decode()), 'decode inicial A');
+    await bounded(secondImage.evaluate(img=>img.decode()), 'decode inicial D');
+    assert.equal(await firstImage.evaluate(img=>img.naturalWidth),146);
+    assert.equal(await secondImage.evaluate(img=>img.naturalWidth),146);
+    assert.ok(await first.evaluate(el=>el.getBoundingClientRect().width)<=146,'initial compact pile fits small image');
+    assert.equal(await firstImage.getAttribute('src'),a.small);
+    assert.equal(await secondImage.getAttribute('src'),d.small);
+    assert.equal(normalRequests,0);
+    await first.evaluate(el=>{el.dataset.artZoomFixture='same-node';});
+    const detail=page.locator('.miau-decks-detail');
+    const close=detail.getByRole('button',{name:'Fechar detalhes',exact:true});
+    assert.equal(await close.textContent(),'×');
+    const widthBefore=await page.locator('.miau-decks-list').evaluate(el=>el.clientWidth);
+    await close.click();
+    assert.equal(await detail.isVisible(),false);
+    assert.ok(await page.locator('.miau-decks-list').evaluate(el=>el.clientWidth)>widthBefore);
+    assert.equal(await page.getByRole('button',{name:'Abrir detalhes',exact:true}).count(),0);
+    assert.ok(await first.evaluate(el=>el.getBoundingClientRect().width)>146,'closed inspector expands card beyond small image');
+    await bounded(Promise.all([normalStarted,failedStarted]), 'requisições normal de A e D');
+    // While the higher-resolution response is held, the existing card stays
+    // visible. Reducing zoom before fulfillment makes this response stale.
+    assert.equal(await firstImage.getAttribute('src'),a.small);
+    assert.equal(await firstImage.isVisible(),true);
+    const decrease=page.getByRole('button',{name:'Diminuir cartas',exact:true});
+    const increase=page.getByRole('button',{name:'Aumentar cartas',exact:true});
+    await decrease.click();
+    assert.ok(await first.evaluate(el=>el.getBoundingClientRect().width)<=146,'reduced zoom makes pending normal image stale');
+    releaseNormal();
+    await bounded(normalServed, 'resposta normal da arte A');
+    await bounded(page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))), 'estabilização após resposta');
+    assert.equal(await firstImage.getAttribute('src'),a.small,'late response must not upgrade after zoom was reduced');
+    await increase.click();
+    await page.waitForFunction(url=>document.querySelector('.miau-decks-card-tile[aria-label="Pilha A"] img')?.getAttribute('src')===url,a.normal);
+    await bounded(firstImage.evaluate(img=>img.decode()), 'decode normal A');
+    assert.equal(await firstImage.evaluate(img=>img.naturalWidth),488);
+    assert.equal(await first.getAttribute('data-art-zoom-fixture'),'same-node');
+    assert.equal(await secondImage.getAttribute('src'),d.small,'failed upgrade retains existing artwork');
+    assert.equal(await secondImage.isVisible(),true);
+    const attemptsAtUpgrade=[normalRequests,failedRequests];
+    await decrease.click();await increase.click();
+    await bounded(page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))), 'estabilização após zoom');
+    assert.deepEqual([normalRequests,failedRequests],attemptsAtUpgrade,'no repeated requests on zoom round trip');
+    await first.press('Enter');
+    await detail.getByRole('heading',{name:'Pilha A',exact:true}).waitFor();
+    assert.equal(await detail.getByRole('button',{name:'Fechar detalhes',exact:true}).isVisible(),true);
+    const bulkOwn=page.getByRole('button',{name:'Marcar selecionadas como Tenho',exact:true});
+    assert.equal(await page.getByRole('group',{name:'Seleção de cartas'}).isVisible(),false);
+    assert.equal(await bulkOwn.isVisible(),false);
+    await page.getByRole('button',{name:'Grade',exact:true}).click();
+    await page.getByRole('button',{name:'Selecionar cartas',exact:true}).click();
+    assert.equal(await bulkOwn.isDisabled(),true);
+    await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).click();
+    await page.getByRole('button',{name:'Selecionar Pilha D',exact:true}).click();
+    const before=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    await bulkOwn.click();
+    await page.waitForFunction(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data'].decks[0].cards.every(row=>row.owned===row.count));
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha A',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await page.getByRole('button',{name:'Selecionar Pilha D',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await bulkOwn.isDisabled(),true);
+    const after=await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']);
+    before.decks[0].cards.forEach(row=>row.owned=row.count);
+    assert.deepEqual(after,before,'only the selected owned quantities change');
+    await page.reload();
+    await page.getByRole('button',{name:'Pilha A',exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(async()=> (await chrome.storage.local.get('miau-decks-data'))['miau-decks-data']),after);
+  } finally {
+    releaseNormal();
+    await context?.close();
+    rmSync(profile,{recursive:true,force:true});
   }
 });

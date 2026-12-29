@@ -342,3 +342,12 @@ body .modal-container .modal.miau-decks-art-compare-shell,.miau-decks-art-compar
 .miau-decks-view .miau-decks-token-tile img{display:block;width:100%;height:auto;aspect-ratio:63/88;object-fit:contain;border-radius:5px;}
 .miau-decks-view .miau-decks-token-tile small{font-size:10px;color:var(--text-muted);overflow-wrap:anywhere;}
 .miau-decks-token-detail-art{display:block;max-width:min(100%,260px);height:auto;margin:6px auto;}
+
+/* Carta na lista de funções: mantém as ações de edição independentes. */
+.miau-decks-role-list .miau-decks-role-card { background: transparent; color: var(--text-normal); border: 0; box-shadow: none; text-align: left; padding: 4px 6px; height: auto; white-space: normal; cursor: pointer; }
+.miau-decks-role-list .miau-decks-role-card:hover, .miau-decks-role-list .miau-decks-role-card:focus-visible { color: var(--interactive-accent); text-decoration: underline; }
+.miau-decks-zoom-rules { width: 100%; max-width: 38rem; text-align: left; overflow-wrap: anywhere; }
+.miau-decks-zoom-oracle { white-space: pre-wrap; }
+
+/* Keep missing grid thumbnails in the stable card DOM without a broken image. */
+.miau-decks-view .miau-decks-app .miau-decks-card-grid>button.miau-decks-card-tile>img.miau-decks-grid-art[hidden]{display:none;}
