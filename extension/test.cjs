@@ -1150,6 +1150,8 @@ test('Chromium loads MV3, reopens persisted decks and round-trips a backup', {
     assert.equal(await gear.textContent(),'');assert.equal(await gear.getAttribute('title'),'Ajustes');assert.ok(await gear.locator('svg[aria-hidden=true]').isVisible());assert.ok(await gear.locator('svg path').count()>0);
     const gearBox=await gear.boundingBox();assert.ok(Math.abs(gearBox.width-gearBox.height)<=1);
     await click('Ajustes');
+    await page.getByText('A Conta Miau está indisponível nesta versão.', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Entrar na Conta Miau' }).count(), 0);
     await page.getByLabel('Token MYP Cards (opcional)', { exact: true }).fill('fixture-session-token');
     await page.getByLabel('Guardar chaves neste navegador', { exact: true }).check();
     await click('Salvar ajustes');

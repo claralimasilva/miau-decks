@@ -1,5 +1,1446 @@
 "use strict";
 // SPDX-License-Identifier: GPL-3.0-only
+const DeckSync = (() => {
+    'use strict';
+    const v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    const roles = new Set('ramp draw counter removal wipe tutor protect recursion gravehate discard tokens burn lifegain wheel cost stax win'.split(' '));
+    const board = new Set(['Main', 'Commander', 'Sideboard']);
+    const rowFields = 'id name board count owned note functions oracleId printingId artPrintingId printingRef'.split(' ');
+    const structuralFields = ['name', 'board', 'count', 'owned', 'oracleId', 'printingId', 'printingRef', 'artPrintingId'];
+    const copy = value => structuredClone(value);
+    const size = value => new TextEncoder().encode(JSON.stringify(value)).length;
+    const fail = (code = 'invalid_data') => { throw Object.assign(new Error(code), { code }); };
+    const need = (condition, code) => { if (!condition) fail(code); };
+    const id = value => typeof value === 'string' && v4.test(value);
+    const catalogId = value => value === null || (typeof value === 'string' &&
+        uuid.test(value) && value !== '00000000-0000-0000-0000-000000000000');
+    const revision = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value) &&
+        BigInt(value) <= 9223372036854775807n;
+    const fields = (value, ...keys) => value && typeof value === 'object' && !Array.isArray(value) &&
+        Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+    const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+    const text = (value, max, note = false) => typeof value === 'string' && value.length <= max &&
+        (note || value.trim().length > 0) && !/[\uD800-\uDFFF]/u.test(value) &&
+        !(note ? /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/ : /[\x00-\x1F\x7F-\x9F]/).test(value);
+
+    function validateRow(row) {
+        need(fields(row, ...rowFields) && id(row.id) && text(row.name, 250) && board.has(row.board) &&
+            integer(row.count, 1, 999) && integer(row.owned, 0, row.count) && text(row.note, 4000, true));
+        need(row.functions === null || (Array.isArray(row.functions) &&
+            new Set(row.functions).size === row.functions.length && row.functions.every(role => roles.has(role))));
+        need([row.oracleId, row.printingId, row.artPrintingId].every(catalogId));
+        const ref = row.printingRef;
+        need(ref === null || (fields(ref, 'set', 'number', 'lang') &&
+            typeof ref.set === 'string' && /^[a-z0-9]{2,8}$/.test(ref.set) &&
+            text(ref.number, 32) && ref.number.trim() === ref.number && !/[\\/?#%]/.test(ref.number) &&
+            typeof ref.lang === 'string' && /^[a-z]{2,8}$/.test(ref.lang)));
+        // The wire format carries references, not evidence from the catalog.
+        // Consumers must verify compatibility before using them in the editor.
+        return row;
+    }
+
+    function validateDeck(deck) {
+        need(fields(deck, 'id', 'name', 'rows') && id(deck.id) && text(deck.name, 200) &&
+            Array.isArray(deck.rows) && deck.rows.length <= 500);
+        const ids = new Set([deck.id]);
+        for (const row of deck.rows) {
+            validateRow(row);
+            need(!ids.has(row.id));
+            ids.add(row.id);
+        }
+        need(size(deck) <= 512 * 1024, 'deck_limit');
+        return deck;
+    }
+
+    function validatePortable(value) {
+        need(fields(value, 'format', 'schema', 'decks') && value.format === 'miau.decks.portable' &&
+            value.schema === 1 && Array.isArray(value.decks) && value.decks.length <= 100);
+        const ids = new Set();
+        for (const deck of value.decks) {
+            validateDeck(deck);
+            for (const item of [deck, ...deck.rows]) {
+                need(!ids.has(item.id));
+                ids.add(item.id);
+            }
+        }
+        need(size(value) <= 8 * 1024 * 1024, 'portable_limit');
+        return value;
+    }
+
+    // The caller persists this copy with the editor snapshot before staging.
+    // Existing editor deck IDs and unknown local-only fields are retained.
+    function identifyLocal(deck, verifyArt, newId = () => crypto.randomUUID()) {
+        const local = copy(deck);
+        if (!Object.hasOwn(local, 'syncId')) local.syncId = newId();
+        for (const row of local.cards) {
+            if (!Object.hasOwn(row, 'syncId')) row.syncId = newId();
+        }
+        projectLocal(local, verifyArt);
+        return local;
+    }
+
+    function projectLocal(local, verifyArt) {
+        return validateDeck({
+            id: local.syncId,
+            name: local.name,
+            rows: local.cards.map(row => {
+                need(!row.preferredArt || verifyArt?.(row) === true, 'unverified_art');
+                return {
+                    id: row.syncId,
+                    name: row.name,
+                    board: row.board ?? 'Main',
+                    count: row.count,
+                    owned: row.owned ?? 0,
+                    note: row.note ?? '',
+                    functions: row.functions ?? null,
+                    oracleId: row.preferredArt?.oracleId ?? null,
+                    printingId: null,
+                    artPrintingId: row.preferredArt?.printingId ?? null,
+                    printingRef: null,
+                };
+            }),
+        });
+    }
+
+    function normalized(value) {
+        if (Array.isArray(value)) return value.map(normalized);
+        if (value && typeof value === 'object') {
+            return Object.fromEntries(Object.keys(value).sort().map(key => [key, normalized(value[key])]));
+        }
+        return value;
+    }
+    const rowMap = deck => new Map(deck.rows.map(row => [row.id, row]));
+    const same = (a, b) => JSON.stringify(normalized(a)) === JSON.stringify(normalized(b));
+    function sameDeck(a, b) {
+        if (!a || !b) return a === b;
+        const rows = rowMap(b);
+        return a.name === b.name && a.id === b.id && a.rows.length === rows.size &&
+            a.rows.every(row => same(row, rows.get(row.id)));
+    }
+
+    function diff(base, local) {
+        if (!base) return local ? [{ type: 'create', name: local.name, rows: local.rows }] : [];
+        if (!local) return [{ type: 'delete' }];
+        const before = rowMap(base);
+        const after = rowMap(local);
+        const changes = [];
+        if (base.name !== local.name) changes.push({ type: 'rename', name: local.name });
+        for (const old of base.rows) if (!after.has(old.id)) changes.push({ type: 'removeRow', rowId: old.id });
+        for (const row of local.rows) if (!same(row, before.get(row.id))) changes.push({ type: 'putRow', row });
+        return changes;
+    }
+
+    function merge(base, local, remote) {
+        if (sameDeck(local, remote)) return { deck: local };
+        if (sameDeck(base, local)) return { deck: remote };
+        if (sameDeck(base, remote)) return { deck: local };
+        if (!base || !local || !remote) return null;
+        const localRows = rowMap(local), remoteRows = rowMap(remote), baseRows = rowMap(base);
+        const structural = deck => deck.rows.map(row => structuralFields.map(key => row[key])
+            .concat(row.id)).sort((a, b) => a.at(-1).localeCompare(b.at(-1)));
+        if (!same(structural(base), structural(local)) && !same(structural(base), structural(remote)) &&
+            !same(structural(local), structural(remote))) return null;
+        let conflict = false;
+        const choose = (old, a, b) => {
+            if (same(a, b) || same(old, b)) return a;
+            if (same(old, a)) return b;
+            conflict = true;
+            return a;
+        };
+        const rows = [];
+        for (const key of new Set([...localRows.keys(), ...remoteRows.keys()])) {
+            const old = baseRows.get(key), a = localRows.get(key), b = remoteRows.get(key);
+            if (!old || !a || !b) {
+                const row = choose(old, a, b);
+                if (row) rows.push(row);
+                continue;
+            }
+            rows.push(Object.fromEntries(rowFields.map(field => [field, choose(old[field], a[field], b[field])])));
+        }
+        const deck = { id: base.id, name: choose(base.name, local.name, remote.name), rows };
+        if (conflict) return null;
+        try { return { deck: validateDeck(deck) }; }
+        catch { return null; }
+    }
+
+    // The backend shares one exclusive writer per scope across all its
+    // clients. Hold it from read through atomic replacement (or RPC receipt).
+    function createJournal({ account, generation, consentEpoch, storage, rpc, isCurrent, newId = () => crypto.randomUUID() }) {
+        need(typeof account === 'string' && account.length > 0 && generation !== null && catalogId(generation) && revision(consentEpoch));
+        const scope = [account, generation, consentEpoch];
+        need(typeof storage?.withWriter === 'function', 'journal_writer_required');
+        const current = () => need(isCurrent(), 'session_changed');
+        async function transact(work) {
+            current();
+            return storage.withWriter(scope, async () => {
+                current();
+                const data = (await storage.read(scope)) ?? { schema: 1, cursor: '0', entries: {}, available: {} };
+                need(data.schema === 1 && revision(data.cursor), 'resync_required');
+                current();
+                return work(copy(data));
+            });
+        }
+        async function save(data) {
+            current();
+            await storage.write(scope, data);
+            current();
+        }
+        const envelope = { schema: 1, generation, consentEpoch };
+        function verifyEnvelope(response) {
+            need(response?.schema === 1 && response.generation === generation &&
+                response.consentEpoch === consentEpoch, 'resync_required');
+        }
+        function verifyChange(change, after) {
+            need(fields(change, 'cursor', 'deckId', 'revision', 'deleted', 'deck', 'rowTombstones') &&
+                revision(change.cursor) && BigInt(change.cursor) > BigInt(after) &&
+                id(change.deckId) && revision(change.revision) && change.revision !== '0' &&
+                typeof change.deleted === 'boolean' && Array.isArray(change.rowTombstones) &&
+                change.rowTombstones.every(id) && new Set(change.rowTombstones).size === change.rowTombstones.length);
+            if (change.deleted) need(change.deck === null);
+            else {
+                const deck = validateDeck(change.deck);
+                const deleted = new Set(change.rowTombstones);
+                need(deck.id === change.deckId && !deck.rows.some(row => deleted.has(row.id)));
+            }
+        }
+        function reconcile(entry, remote) {
+            if (BigInt(remote.revision) <= BigInt(entry.revision) ||
+                (entry.conflict && BigInt(remote.revision) <= BigInt(entry.conflict.remote.revision))) return;
+            if (entry.awaitingRevision && BigInt(remote.revision) < BigInt(entry.awaitingRevision)) return;
+            delete entry.awaitingRevision;
+            const ambiguousLink = entry.revision === '0';
+            const result = entry.conflict || ambiguousLink ? null : merge(entry.base, entry.local, remote.deck);
+            const removedRows = new Set(remote.rowTombstones);
+            if (!result || result.deck?.rows.some(row => removedRows.has(row.id))) {
+                entry.conflict = { base: entry.base, local: entry.local, remote, ambiguousLink };
+                return;
+            }
+            entry.base = remote.deck;
+            entry.local = result.deck;
+            entry.revision = remote.revision;
+            entry.rowTombstones = remote.rowTombstones;
+        }
+        return {
+            snapshot: () => transact(data => data),
+            stage: deck => {
+                const local = copy(validateDeck(deck));
+                return transact(async data => {
+                    const entry = data.entries[local.id];
+                    need(!data.available[local.id], 'unlinked_remote');
+                    need(entry?.local !== null && !entry?.conflict, 'resolve_conflict');
+                    const tombstones = new Set(entry?.rowTombstones);
+                    need(!local.rows.some(row => tombstones.has(row.id)), 'tombstoned_identity');
+                    data.entries[local.id] = { base: null, revision: '0', ...entry, local };
+                    await save(data);
+                });
+            },
+            selectRemote: deckId => transact(async data => {
+                const remote = data.available[deckId];
+                need(id(deckId) && remote && !remote.deleted && !data.entries[deckId], 'unlinked_remote');
+                data.entries[deckId] = { base: remote.deck, local: remote.deck, revision: remote.revision,
+                    rowTombstones: remote.rowTombstones };
+                delete data.available[deckId];
+                await save(data);
+            }),
+            deleteRemote: deckId => transact(async data => {
+                const entry = data.entries[deckId];
+                need(id(deckId) && entry?.local && !entry.conflict, 'resolve_conflict');
+                entry.local = null;
+                await save(data);
+            }),
+            resolve: (deckId, choice) => transact(async data => {
+                const entry = data.entries[deckId];
+                need(id(deckId) && entry?.conflict && ['local', 'remote'].includes(choice), 'resolve_conflict');
+                const { local, remote, ambiguousLink } = entry.conflict;
+                need(choice === 'remote' || !ambiguousLink, 'unlinked_remote');
+                const selected = choice === 'local' ? local : remote.deck;
+                const removedRows = new Set(remote.rowTombstones);
+                need(choice === 'remote' || (!remote.deleted && !selected?.rows.some(row => removedRows.has(row.id))),
+                    'tombstoned_identity');
+                (entry.resolved ??= []).push(entry.conflict);
+                entry.base = remote.deck;
+                entry.revision = remote.revision;
+                entry.rowTombstones = remote.rowTombstones;
+                entry.local = selected;
+                delete entry.conflict;
+                await save(data);
+            }),
+            push: deckId => transact(async data => {
+                const entry = data.entries[deckId];
+                need(id(deckId) && entry && !entry.conflict, 'resolve_conflict');
+                need(!entry.awaitingRevision, 'pull_required');
+                if (!entry.pending) {
+                    const changes = diff(entry.base, entry.local);
+                    if (!changes.length) return 'current';
+                    const opId = newId();
+                    need(id(opId));
+                    const request = { ...envelope, opId, deckId, expectedRevision: entry.revision, changes };
+                    need(size(request) <= 512 * 1024, 'deck_limit');
+                    entry.pending = { request, target: entry.local };
+                    await save(data);
+                }
+                const { request, target } = entry.pending;
+                let receipt;
+                try { receipt = await rpc('deck_sync_v1_commit', copy(request)); }
+                catch (error) {
+                    current();
+                    if (error.code === 'revision_conflict') {
+                        need(revision(error.revision) && BigInt(error.revision) > BigInt(entry.revision));
+                        // The server guarantees that this op was not applied.
+                        // Pull its snapshot before rebasing or asking for a choice.
+                        delete entry.pending;
+                        entry.awaitingRevision = error.revision;
+                        await save(data);
+                        return 'pull_required';
+                    }
+                    throw error;
+                }
+                current();
+                verifyEnvelope(receipt);
+                need(receipt.status === 'committed' && receipt.opId === request.opId && receipt.deckId === deckId &&
+                    revision(receipt.revision) && BigInt(receipt.revision) === BigInt(request.expectedRevision) + 1n &&
+                    revision(receipt.cursor) && receipt.cursor !== '0');
+                const removed = request.changes.filter(change => change.type === 'removeRow').map(change => change.rowId);
+                entry.rowTombstones = [...new Set([...(entry.rowTombstones ?? []), ...removed])];
+                entry.base = target;
+                entry.revision = receipt.revision;
+                delete entry.pending;
+                await save(data);
+                return 'committed';
+            }),
+            pull: () => transact(async data => {
+                // Resolve uncertain commits via their original opId before pulling.
+                need(!Object.values(data.entries).some(entry => entry.pending), 'retry_pending');
+                const response = await rpc('deck_sync_v1_pull', { ...envelope, cursor: data.cursor, limit: 50 });
+                current();
+                verifyEnvelope(response);
+                need(revision(response.nextCursor) && typeof response.hasMore === 'boolean' &&
+                    Array.isArray(response.changes) && response.changes.length <= 50 &&
+                    (!response.hasMore || response.changes.length > 0));
+                let cursor = data.cursor;
+                for (const change of response.changes) {
+                    verifyChange(change, cursor);
+                    cursor = change.cursor;
+                    const entry = data.entries[change.deckId];
+                    if (entry) reconcile(entry, change);
+                    else data.available[change.deckId] = change;
+                }
+                need(response.nextCursor === cursor);
+                need(Object.values(data.available).filter(item => !item.deleted).length +
+                    Object.values(data.entries).filter(item => item.base).length <= 100, 'deck_limit');
+                data.cursor = cursor;
+                await save(data);
+                return response.hasMore;
+            }),
+        };
+    }
+
+    // The host calls this only after explicit consent and reconciliation.
+    // The RPC adapter receives the current access token outside the JSON.
+    async function connect({ session, generation, consentEpoch, storage, rpc }) {
+        const account = await session.credential();
+        need(account?.isCurrent(), 'signed_out');
+        return createJournal({
+            account: account.owner, generation, consentEpoch, storage, isCurrent: account.isCurrent,
+            async rpc(name, body) {
+                need(account.isCurrent(), 'session_changed');
+                const active = await session.credential();
+                need(active?.owner === account.owner && active.isCurrent() && account.isCurrent(), 'session_changed');
+                try {
+                    const response = await rpc(name, body, active.token);
+                    need(active.isCurrent() && account.isCurrent(), 'session_changed');
+                    return response;
+                } catch (error) {
+                    if (active.isCurrent() && account.isCurrent() &&
+                        (error?.status === 401 || error?.status === 403 ||
+                            ['unauthorized', 'forbidden', 'session_revoked', 'consent_revoked'].includes(error?.code))) {
+                        await session.revoke();
+                    }
+                    throw error;
+                }
+            },
+        });
+    }
+
+    return { connect, createJournal, identifyLocal, projectLocal, validatePortable, isId: id, sameDeck, diff };
+})();
+
+// SPDX-License-Identifier: GPL-3.0-only
+// Contract boundary for schema 2. Network activation is gated by the host.
+// SDK 36f383a322e05eb00cbe9d164044650dc893f333.
+const DeckSyncV2 = (() => {
+    'use strict';
+    const v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    const nil = '00000000-0000-0000-0000-000000000000';
+    const boards = new Set(['Main', 'Commander', 'Sideboard', 'Considering']);
+    const roles = new Set('ramp draw counter removal wipe tutor protect recursion gravehate discard tokens burn lifegain wheel cost stax win'.split(' '));
+    const catalogFields = ['oracleId', 'printingId', 'artPrintingId', 'printingRef'];
+    const rowFields = ['id', 'name', 'board', 'count', 'owned', 'note', 'functions', ...catalogFields];
+    const copy = value => structuredClone(value);
+    const bytes = value => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    const fail = (code = 'invalid_data') => { throw Object.assign(new Error(code), { code }); };
+    const need = (condition, code) => { if (!condition) fail(code); };
+    const id = value => typeof value === 'string' && v4.test(value);
+    const catalogId = value => typeof value === 'string' && uuid.test(value) && value !== nil;
+    const revision = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value) &&
+        BigInt(value) <= 9223372036854775807n;
+    const record = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+        (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+    const fields = (value, ...keys) => record(value) && Object.keys(value).length === keys.length &&
+        keys.every(key => Object.hasOwn(value, key));
+    const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+    const text = (value, max, note = false) => typeof value === 'string' && value.length <= max &&
+        (note || value.trim().length > 0) && !/[\uD800-\uDFFF]/u.test(value) &&
+        !(note ? /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/ : /[\x00-\x1F\x7F-\x9F]/).test(value);
+    const printingRef = ref => ref === null || (fields(ref, 'set', 'number', 'lang') &&
+        typeof ref.set === 'string' && /^[a-z0-9]{2,8}$/.test(ref.set) &&
+        text(ref.number, 32) && ref.number.trim() === ref.number && !/[\\/?#%]/.test(ref.number) &&
+        typeof ref.lang === 'string' && /^[a-z]{2,8}$/.test(ref.lang));
+    const nullCatalog = () => ({ oracleId: null, printingId: null, artPrintingId: null, printingRef: null });
+
+    function validateRow(row) {
+        need(fields(row, ...rowFields) && id(row.id) && text(row.name, 250) && boards.has(row.board) &&
+            integer(row.count, 1, 999) && integer(row.owned, 0, row.count) && text(row.note, 4000, true));
+        need(row.functions === null || (Array.isArray(row.functions) &&
+            new Set(row.functions).size === row.functions.length && [...row.functions].every(role => roles.has(role))));
+        need([row.oracleId, row.printingId, row.artPrintingId].every(value => value === null || catalogId(value)));
+        need(printingRef(row.printingRef));
+        return row;
+    }
+
+    function validateDeck(deck) {
+        need(fields(deck, 'id', 'name', 'rows') && id(deck.id) && text(deck.name, 200) &&
+            Array.isArray(deck.rows) && deck.rows.length <= 500);
+        const identities = new Set([deck.id]);
+        for (const row of deck.rows) {
+            validateRow(row);
+            need(!identities.has(row.id));
+            identities.add(row.id);
+        }
+        need(bytes(deck) <= 512 * 1024, 'deck_limit');
+        return deck;
+    }
+
+    function validatePortable(value) {
+        need(fields(value, 'format', 'schema', 'decks') && value.format === 'miau.decks.portable' &&
+            value.schema === 2 && Array.isArray(value.decks) && value.decks.length <= 100);
+        const identities = new Set();
+        for (const deck of value.decks) {
+            validateDeck(deck);
+            for (const item of [deck, ...deck.rows]) {
+                need(!identities.has(item.id));
+                identities.add(item.id);
+            }
+        }
+        need(bytes(value) <= 8 * 1024 * 1024, 'portable_limit');
+        return value;
+    }
+
+    // Explicit LOCAL format conversion only. Never upgrade a remote space,
+    // its journal, or a v1 receipt. All UUIDs, rows and metadata are retained.
+    function upgradePortableV1(input) {
+        need(fields(input, 'format', 'schema', 'decks') && input.format === 'miau.decks.portable' &&
+            input.schema === 1 && Array.isArray(input.decks) && input.decks.length <= 100);
+        for (const deck of input.decks) {
+            validateDeck(deck);
+            need(deck.rows.every(row => row.board !== 'Considering'));
+        }
+        const upgraded = copy(input);
+        upgraded.schema = 2;
+        return validatePortable(upgraded);
+    }
+
+    // The editor/host must prove exact catalog identities independently,
+    // including Oracle correspondence to both original printing and art.
+    // This function must never be used to fill missing fields of a remote row
+    // that the editor cannot represent: preserve that envelope and block edit.
+    // New local decks without proof carry null catalog references.
+    function projectLocal(local, verifiedCatalog) {
+        need(record(local) && Array.isArray(local.cards));
+        return validateDeck({
+            id: local.syncId,
+            name: local.name,
+            rows: local.cards.map(row => {
+                need(record(row));
+                const proof = verifiedCatalog?.(row);
+                need(proof === undefined || proof === null || fields(proof, ...catalogFields), 'unverified_catalog');
+                const catalog = proof ?? nullCatalog();
+                // Explicit stored catalog metadata may not silently disappear.
+                for (const key of catalogFields) {
+                    if (row[key] === undefined || row[key] === null) continue;
+                    if (key === 'printingRef') {
+                        need(fields(row[key], 'set', 'number', 'lang') && catalog.printingRef !== null &&
+                            ['set', 'number', 'lang'].every(k => row[key][k] === catalog.printingRef?.[k]), 'unverified_catalog');
+                    } else need(row[key] === catalog[key], 'unverified_catalog');
+                }
+                if (row.preferredArt !== undefined && row.preferredArt !== null) {
+                    need(record(row.preferredArt) && catalogId(row.preferredArt.oracleId) &&
+                        catalogId(row.preferredArt.printingId) && catalog.oracleId === row.preferredArt.oracleId &&
+                        catalog.artPrintingId === row.preferredArt.printingId, 'unverified_art');
+                }
+                // Explicit projection, no local URLs/cache/API keys/derived Tokens.
+                return {
+                    id: row.syncId, name: row.name, board: row.board ?? 'Main',
+                    count: row.count, owned: row.owned ?? 0, note: row.note ?? '',
+                    functions: row.functions ?? null,
+                    oracleId: catalog.oracleId, printingId: catalog.printingId,
+                    artPrintingId: catalog.artPrintingId, printingRef: catalog.printingRef,
+                };
+            }),
+        });
+    }
+
+    function identifyLocal(deck, verifiedCatalog, newId = () => crypto.randomUUID()) {
+        need(record(deck) && Array.isArray(deck.cards));
+        const local = copy(deck);
+        if (!Object.hasOwn(local, 'syncId')) local.syncId = newId();
+        for (const row of local.cards) {
+            need(record(row));
+            if (!Object.hasOwn(row, 'syncId')) row.syncId = newId();
+        }
+        projectLocal(local, verifiedCatalog);
+        return local; // caller must atomically persist copy before staging
+    }
+
+    // This engine supports only schema 2. No negotiation fallback to v1.
+    const bootstrapRequest = () => ({ supportedSchemas: [2] });
+    function validateBootstrap(snapshot) {
+        need(fields(snapshot, 'schema', 'generation', 'consentEpoch', 'consentEnabled'));
+        if (snapshot.schema !== 2) fail('schema_upgrade_required');
+        need(typeof snapshot.consentEnabled === 'boolean');
+        if (snapshot.generation === null || snapshot.consentEpoch === null) {
+            need(snapshot.generation === null && snapshot.consentEpoch === null && !snapshot.consentEnabled);
+        } else {
+            need(catalogId(snapshot.generation) && revision(snapshot.consentEpoch) && snapshot.consentEpoch !== '0');
+        }
+        return snapshot;
+    }
+
+    // Building a request does not consent, mutate a journal, or issue an RPC.
+    // Caller must obtain explicit per-action confirmation and recheck the
+    // authenticated user/session before and after the request.
+    function consentRequest(previous, enabled, confirmed) {
+        validateBootstrap(previous);
+        need(typeof enabled === 'boolean' && confirmed === true, 'confirmation_required');
+        return {
+            schema: 2, enabled,
+            expectedGeneration: previous.generation,
+            expectedConsentEpoch: previous.consentEpoch,
+        };
+    }
+
+    function validateConsentResponse(previous, enabled, response) {
+        validateBootstrap(previous);
+        validateBootstrap(response);
+        need(typeof enabled === 'boolean' && response.consentEnabled === enabled);
+        if (previous.generation === null) {
+            if (!enabled) need(response.generation === null);
+            else need(catalogId(response.generation) && response.consentEpoch !== null);
+        } else {
+            need(response.generation === previous.generation, 'resync_required');
+            const advance = previous.consentEnabled === enabled ? 0n : 1n;
+            need(BigInt(response.consentEpoch ?? '-1') === BigInt(previous.consentEpoch) + advance, 'resync_required');
+        }
+        return response;
+    }
+
+    // Only a server-confirmed enabled scope can build a commit or pull.
+    function envelope(snapshot) {
+        validateBootstrap(snapshot);
+        need(snapshot.consentEnabled && snapshot.generation !== null, 'consent_required');
+        return { schema: 2, generation: snapshot.generation, consentEpoch: snapshot.consentEpoch };
+    }
+    function verifyScope(snapshot, data) {
+        const expected = envelope(snapshot);
+        need(data?.schema === expected.schema && data.generation === expected.generation &&
+            data.consentEpoch === expected.consentEpoch, 'resync_required');
+    }
+
+    function commitRequest(snapshot, op) {
+        need(fields(op, 'opId', 'deckId', 'expectedRevision', 'changes') &&
+            id(op.opId) && id(op.deckId) && revision(op.expectedRevision) &&
+            Array.isArray(op.changes) && op.changes.length > 0);
+        const changes = op.changes;
+        if (op.expectedRevision === '0') {
+            const creation = changes[0];
+            need(changes.length === 1 && fields(creation, 'type', 'name', 'rows') && creation.type === 'create');
+            validateDeck({ id: op.deckId, name: creation.name, rows: creation.rows });
+        } else {
+            for (const change of changes) {
+                if (change?.type === 'delete') need(changes.length === 1 && fields(change, 'type'));
+                else if (change?.type === 'rename') need(fields(change, 'type', 'name') && text(change.name, 200));
+                else if (change?.type === 'putRow') {
+                    need(fields(change, 'type', 'row'));
+                    validateRow(change.row);
+                    need(change.row.id !== op.deckId);
+                } else if (change?.type === 'removeRow') {
+                    need(fields(change, 'type', 'rowId') && id(change.rowId) && change.rowId !== op.deckId);
+                } else fail();
+            }
+        }
+        const request = { ...envelope(snapshot), ...copy(op) };
+        need(bytes(request) <= 512 * 1024, 'deck_limit');
+        return request;
+    }
+
+    function validateCommitReceipt(snapshot, request, receipt) {
+        verifyScope(snapshot, request);
+        const { opId, deckId, expectedRevision, changes } = request;
+        const expected = commitRequest(snapshot, { opId, deckId, expectedRevision, changes });
+        need(fields(request, ...Object.keys(expected)));
+        verifyScope(snapshot, receipt);
+        need(fields(receipt, 'schema', 'generation', 'consentEpoch', 'opId', 'deckId', 'revision', 'cursor', 'status') &&
+            receipt.status === 'committed' && receipt.opId === opId && receipt.deckId === deckId &&
+            revision(receipt.revision) && BigInt(receipt.revision) === BigInt(expectedRevision) + 1n &&
+            revision(receipt.cursor) && receipt.cursor !== '0');
+        return receipt;
+    }
+
+    function pullRequest(snapshot, cursor, limit = 50) {
+        need(revision(cursor) && integer(limit, 1, 50));
+        return { ...envelope(snapshot), cursor, limit };
+    }
+
+    function validatePullPage(snapshot, request, page, previousChanges = []) {
+        verifyScope(snapshot, request);
+        need(fields(request, 'schema', 'generation', 'consentEpoch', 'cursor', 'limit'));
+        pullRequest(snapshot, request.cursor, request.limit);
+        verifyScope(snapshot, page);
+        need(fields(page, 'schema', 'generation', 'consentEpoch', 'nextCursor', 'hasMore', 'changes') &&
+            revision(page.nextCursor) && typeof page.hasMore === 'boolean' && Array.isArray(page.changes) &&
+            page.changes.length <= request.limit && (!page.hasMore || page.changes.length > 0));
+        let cursor = request.cursor;
+        // These identities are scoped to this complete page. The durable
+        // journal must also compare against previously applied pages before
+        // atomically replacing data and moving the cursor.
+        const decks = new Map();
+        const rowOwners = new Map();
+        for (const change of previousChanges) {
+            const active = new Set(change.deck?.rows.map(row => row.id));
+            const removed = new Set(change.rowTombstones);
+            decks.set(change.deckId, { revision: change.revision, deleted: change.deleted, removed, active });
+            for (const rowId of [...active, ...removed]) rowOwners.set(rowId, change.deckId);
+        }
+        for (const change of page.changes) {
+            need(fields(change, 'cursor', 'deckId', 'revision', 'deleted', 'deck', 'rowTombstones') &&
+                revision(change.cursor) && BigInt(change.cursor) > BigInt(cursor) && id(change.deckId) &&
+                revision(change.revision) && change.revision !== '0' && typeof change.deleted === 'boolean' &&
+                Array.isArray(change.rowTombstones) && [...change.rowTombstones].every(id) &&
+                new Set(change.rowTombstones).size === change.rowTombstones.length &&
+                !change.rowTombstones.includes(change.deckId));
+            const previous = decks.get(change.deckId);
+            // A deck identity cannot also be a row identity anywhere in this
+            // account's page; deleted decks cannot receive another change.
+            need(!rowOwners.has(change.deckId));
+            if (previous) {
+                need(!previous.deleted && BigInt(change.revision) > BigInt(previous.revision));
+            }
+            const removed = new Set(change.rowTombstones);
+            let active = new Set();
+            if (change.deleted) need(change.deck === null);
+            else {
+                validateDeck(change.deck);
+                need(change.deck.id === change.deckId && !change.deck.rows.some(row => removed.has(row.id)));
+                active = new Set(change.deck.rows.map(row => row.id));
+            }
+            if (previous) {
+                // Cumulative tombstones cannot vanish; any known row that
+                // disappears must be explicitly tombstoned, even on delete.
+                need([...previous.removed].every(rowId => removed.has(rowId)));
+                need([...previous.active].every(rowId => active.has(rowId) || removed.has(rowId)));
+            }
+            for (const rowId of [...removed, ...active]) {
+                need(rowId !== change.deckId && !decks.has(rowId));
+                need(!rowOwners.has(rowId) || rowOwners.get(rowId) === change.deckId);
+                rowOwners.set(rowId, change.deckId);
+            }
+            decks.set(change.deckId, { revision: change.revision, deleted: change.deleted, removed, active });
+            cursor = change.cursor;
+        }
+        need(page.nextCursor === cursor);
+        return page; // caller may commit the validated page and cursor atomically
+    }
+
+    // A 409 never means success; only exact v2 error envelopes expose fields.
+    // Transport must bound raw response bytes, reject duplicate JSON keys and
+    // map HTTP status before this function; do not log raw bodies.
+    function conflictError(status, body) {
+        need(status === 409 && record(body));
+        if (body.error === 'revision_conflict') {
+            need(fields(body, 'error', 'actualRevision', 'deleted') &&
+                revision(body.actualRevision) && typeof body.deleted === 'boolean');
+            return Object.assign(new Error(body.error), {
+                code: body.error, status, actualRevision: body.actualRevision, deleted: body.deleted,
+            });
+        }
+        if (body.error === 'schema_upgrade_required') {
+            need(fields(body, 'error', 'requiredSchema') && Number.isSafeInteger(body.requiredSchema) &&
+                body.requiredSchema > 0);
+            return Object.assign(new Error(body.error), { code: body.error, status, requiredSchema: body.requiredSchema });
+        }
+        if (body.error === 'resync_required') {
+            need(fields(body, 'error'));
+            return Object.assign(new Error(body.error), { code: body.error, status });
+        }
+        fail('invalid_conflict');
+    }
+
+    return {
+        validateRow, validateDeck, validatePortable, upgradePortableV1, projectLocal, identifyLocal,
+        bootstrapRequest, validateBootstrap, consentRequest, validateConsentResponse, envelope,
+        commitRequest, validateCommitReceipt, pullRequest, validatePullPage, conflictError,
+    };
+})();
+
+// SPDX-License-Identifier: GPL-3.0-only
+const DeckEditorSync = (() => {
+    const error = code => Object.assign(new Error(code), { code });
+    const requireSync = (value, code = 'invalid_journal') => { if (!value) throw error(code); };
+    const json = value => JSON.stringify(value);
+    const latest = (left, right) => BigInt(left) > BigInt(right);
+    const empty = () => ({ schema: 2, selected: null, scopes: {} });
+    const scope = (state, key = state?.selected) => state?.scopes[key];
+    const bySyncId = (decks, id) => decks.find(deck => deck.syncId === id);
+    function selectedOwner(state) {
+        try {
+            const key = state?.selected, active = scope(state, key);
+            if (!key || !active?.bootstrap?.consentEnabled) return null;
+            const tuple = JSON.parse(key);
+            return Array.isArray(tuple) && tuple.length === 3 && typeof tuple[0] === 'string' && tuple[0] &&
+                tuple[1] === active.bootstrap.generation && tuple[2] === active.bootstrap.consentEpoch ? tuple[0] : null;
+        } catch { return null; }
+    }
+    const identify = (deck, previous) => {
+        if (!previous || !DeckSync.isId(previous.syncId)) deck.syncId = crypto.randomUUID();
+        else deck.syncId = previous.syncId;
+        const existing = new Set((previous && DeckSync.isId(previous.syncId) ? previous.cards : []).map(row => row.syncId).filter(DeckSync.isId));
+        for (const row of deck.cards) {
+            if (!existing.delete(row.syncId)) row.syncId = crypto.randomUUID();
+        }
+    };
+
+    // The editor snapshot is the durable source for the newest local edit.
+    // Dirty markers and editor rows are committed together. Once an RPC is
+    // prepared, its request and target are immutable until a receipt or CAS error.
+    function capture(state, decks, before) {
+        const active = scope(state);
+        for (const deck of decks) {
+            if (!DeckSync.isId(deck.syncId)) continue;
+            const original = bySyncId(before, deck.syncId);
+            // An edit outside the consenting scope cannot later become part
+            // of that account's full-deck draft. Keep the old journal and
+            // make this local deck private, requiring fresh consent/identity.
+            const elsewhere = Object.values(state.scopes).some(space =>
+                space !== active && !!space.entries[deck.syncId]);
+            if (original?.id === deck.id && elsewhere && !active?.entries[deck.syncId] &&
+                json(deck) !== json(original)) {
+                delete deck.syncId;
+                for (const row of deck.cards) delete row.syncId;
+                continue;
+            }
+            identify(deck, original?.id === deck.id ? original : null);
+        }
+        for (const [id, entry] of Object.entries(active?.entries ?? {})) {
+            if (entry.paused || entry.detached || entry.deleted) continue;
+            const original = bySyncId(before, id);
+            const deck = bySyncId(decks, id);
+            if (!deck) {
+                if (original) {
+                    entry.dirty = entry.deleted = true;
+                    entry.draft = null;
+                }
+                continue;
+            }
+            if (json(deck) !== json(original)) {
+                entry.dirty = true;
+                entry.draft = structuredClone(deck);
+            }
+        }
+    }
+
+    function replaceLibrary(state) {
+        for (const active of Object.values(state.scopes)) {
+            for (const entry of Object.values(active.entries)) entry.detached = true;
+        }
+    }
+
+    const rpcPaths = new Set(['deck_sync_bootstrap', 'deck_sync_consent', 'deck_sync_v2_commit', 'deck_sync_v2_pull']);
+    const responseLimit = 32 * 1024 * 1024;
+    function strictJSON(text) {
+        // Scan decoded JSON string tokens, so escaped copies of a key compare
+        // equal. JSON.parse below remains responsible for grammar and types.
+        const containers = [];
+        const tokens = /"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:]/g;
+        let token;
+        while ((token = tokens.exec(text))) {
+            const value = token[0];
+            if (value === '{' || value === '[') containers.push(value === '{' ? new Set() : null);
+            else if (value === '}' || value === ']') containers.pop();
+            else if (value[0] === '"') {
+                let after = tokens.lastIndex;
+                while (' \n\r\t'.includes(text[after] ?? '\0')) after++;
+                if (text[after] !== ':') continue;
+                const keys = containers.at(-1);
+                const key = JSON.parse(value);
+                requireSync(keys && !keys.has(key), 'rpc_response');
+                keys.add(key);
+            }
+        }
+        return JSON.parse(text);
+    }
+
+    function transport({ issuer, publishableKey, request = fetch }) {
+        requireSync(new URL(issuer).protocol === 'https:' && new URL(issuer).origin === issuer &&
+            typeof publishableKey === 'string' && publishableKey, 'rpc_config');
+        return async (name, body, token) => {
+            requireSync(rpcPaths.has(name), 'rpc_config');
+            let response;
+            try {
+                response = await request(new URL('/rest/v1/rpc/' + name, issuer), {
+                    method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store',
+                    referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000),
+                    headers: { authorization: 'Bearer ' + token, apikey: publishableKey,
+                        'content-type': 'application/json', accept: 'application/json' }, body: json(body),
+                });
+            } catch { throw error('offline'); }
+            if (response.status === 401 || response.status === 403) throw error('session_revoked');
+            if (response.status === 429 || response.status >= 500) throw error('offline');
+            requireSync(response.ok || response.status === 409, 'rpc_rejected');
+            requireSync(response.body && Number(response.headers.get('content-length')) <= responseLimit, 'rpc_response');
+            const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: true });
+            let text = '', size = 0;
+            try {
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    size += value.byteLength;
+                    requireSync(size <= responseLimit, 'rpc_response');
+                    text += decoder.decode(value, { stream: true });
+                }
+                text += decoder.decode();
+            } catch {
+                await reader.cancel().catch(() => {});
+                throw error('rpc_response');
+            } finally { reader.releaseLock(); }
+            let result;
+            try { result = strictJSON(text); } catch { throw error('rpc_response'); }
+            if (response.status === 409) throw DeckSyncV2.conflictError(response.status, result);
+            return result;
+        };
+    }
+
+    function create({ editor, account, rpc, project, materialize }) {
+        let busy = false;
+        const revoked = new Set();
+        const exclusive = async work => {
+            requireSync(!busy, 'sync_busy');
+            busy = true;
+            try { return await work(); }
+            finally { busy = false; }
+        };
+        const guard = lease => requireSync(lease.isCurrent(), 'session_changed');
+        const clearSelection = async () => {
+            await editor.saveQueue;
+            if (editor.syncState?.selected != null) await editor.syncChange(state => { state.selected = null; });
+        };
+        async function checkedIdentity(read) {
+            let identity;
+            try { identity = await read(); }
+            catch (failure) {
+                if (['oauth_identity', 'oauth_rejected', 'session_clear_failed', 'session_remove_failed'].includes(failure.code)) {
+                    await clearSelection();
+                }
+                throw failure;
+            }
+            if (!identity || (editor.syncState?.selected != null && selectedOwner(editor.syncState) !== identity.owner)) {
+                await clearSelection();
+            }
+            return identity;
+        }
+        const send = async (lease, name, body) => {
+            guard(lease);
+            try {
+                const result = await rpc(name, body, lease.token);
+                guard(lease);
+                return result;
+            } catch (failure) {
+                if (lease.isCurrent() && failure.code === 'session_revoked') {
+                    const results = await Promise.allSettled([account.revoke(), clearSelection()]);
+                    for (const result of results) if (result.status === 'rejected') throw result.reason;
+                }
+                throw failure;
+            }
+        };
+        async function bind(enable = false) {
+            const lease = await checkedIdentity(account.credential);
+            requireSync(lease?.isCurrent(), 'signed_out');
+            let bootstrap = DeckSyncV2.validateBootstrap(await send(lease, 'deck_sync_bootstrap', DeckSyncV2.bootstrapRequest()));
+            if (enable && !bootstrap.consentEnabled) {
+                const result = await send(lease, 'deck_sync_consent', DeckSyncV2.consentRequest(bootstrap, true, true));
+                bootstrap = DeckSyncV2.validateConsentResponse(bootstrap, true, result);
+            }
+            const key = bootstrap.consentEnabled ? json([lease.owner, bootstrap.generation, bootstrap.consentEpoch]) : null;
+            if (editor.syncState?.selected !== key || (key && !scope(editor.syncState, key))) {
+                await editor.syncChange(state => {
+                    guard(lease);
+                    state.selected = key;
+                    if (key) state.scopes[key] ??= { bootstrap, cursor: '0', entries: {}, seen: {} };
+                });
+            }
+            return { lease, key, bootstrap };
+        }
+        function withScope(context, work) {
+            return editor.syncChange((state, decks) => {
+                guard(context.lease);
+                requireSync(context.key && state.selected === context.key && scope(state), 'consent_required');
+                return work(scope(state), decks, state);
+            });
+        }
+
+        async function push(context, id) {
+            const active = scope(editor.syncState, context.key);
+            const entry = active.entries[id];
+            if (revoked.has(id) || entry.paused || entry.detached || entry.awaiting || (!entry.pending && !entry.dirty)) return;
+            if (!entry.pending && latest(active.seen[id]?.revision ?? '0', entry.revision)) return;
+            if (!entry.pending) {
+                const local = entry.draft;
+                // A draft is captured under the account that consented to it.
+                // A later account or signed-out edit cannot alter the request.
+                requireSync(local?.syncId === id || (local === null && entry.deleted), 'invalid_journal');
+                const target = local ? await project(local) : null;
+                await withScope(context, space => {
+                    const record = space.entries[id];
+                    requireSync(json(record.draft) === json(local), 'editor_changed');
+                    requireSync(!revoked.has(id) && !record.paused, 'consent_required');
+                    const changes = DeckSync.diff(record.base, target);
+                    record.dirty = false;
+                    if (changes.length) {
+                        const request = DeckSyncV2.commitRequest(space.bootstrap, {
+                            opId: crypto.randomUUID(), deckId: id, expectedRevision: record.revision, changes,
+                        });
+                        record.pending = { request, target };
+                    } else delete record.draft;
+                });
+            }
+            const pending = scope(editor.syncState, context.key).entries[id].pending;
+            if (!pending || revoked.has(id)) return;
+            let receipt;
+            try {
+                receipt = await send(context.lease, 'deck_sync_v2_commit', pending.request);
+            } catch (failure) {
+                if (failure.code !== 'revision_conflict') throw failure;
+                requireSync(latest(failure.actualRevision, pending.request.expectedRevision), 'rpc_response');
+                await withScope(context, space => {
+                    const record = space.entries[id];
+                    delete record.pending;
+                    record.dirty = true;
+                    record.awaiting = failure.actualRevision;
+                });
+                return;
+            }
+            DeckSyncV2.validateCommitReceipt(context.bootstrap, pending.request, receipt);
+            await withScope(context, space => {
+                const record = space.entries[id];
+                record.revision = receipt.revision;
+                record.base = pending.target;
+                delete record.pending;
+                if (!record.dirty) delete record.draft;
+            });
+        }
+
+        async function pull(context) {
+            const active = scope(editor.syncState, context.key);
+            const request = DeckSyncV2.pullRequest(context.bootstrap, active.cursor);
+            const page = DeckSyncV2.validatePullPage(context.bootstrap, request,
+                await send(context.lease, 'deck_sync_v2_pull', request), Object.values(active.seen));
+            await withScope(context, space => {
+                for (const change of page.changes) {
+                    space.seen[change.deckId] = change;
+                    const record = space.entries[change.deckId];
+                    if (record?.awaiting && !latest(record.awaiting, change.revision)) delete record.awaiting;
+                }
+                space.cursor = page.nextCursor;
+            });
+            return page.hasMore;
+        }
+
+        function overview() {
+            const active = scope(editor.syncState);
+            const entries = active?.entries ?? {};
+            const remote = active?.seen ?? {};
+            const deckName = (id, entry) => bySyncId(editor.syncSavedDecks, id)?.name ??
+                entry.base?.name ?? remote[id]?.deck?.name ?? 'Deck excluído';
+            return {
+                entries: Object.entries(entries).map(([id, entry]) => ({
+                    id, name: deckName(id, entry), paused: !!entry.paused || !!entry.detached,
+                    pending: !!entry.dirty || !!entry.pending || !!entry.awaiting,
+                    conflict: latest(remote[id]?.revision ?? '0', entry.revision) ? remote[id] : null,
+                })),
+                available: Object.values(remote).filter(change => !change.deleted && !entries[change.deckId]),
+            };
+        }
+
+        return {
+            overview,
+            status: () => checkedIdentity(account.status),
+            async signIn() {
+                // Freeze the old owner's journal before allowing the credential
+                // store to switch identities. A failed snapshot prohibits login.
+                await clearSelection();
+                return account.signIn();
+            },
+            async signOut() {
+                // Invalidate the lease immediately, and enqueue scope clearing
+                // before waiting for revocation network I/O.
+                const ending = account.signOut();
+                const results = await Promise.allSettled([ending, clearSelection()]);
+                for (const result of results) if (result.status === 'rejected') throw result.reason;
+                return results[0].value;
+            },
+            enroll: (localId, confirmed) => exclusive(async () => {
+                requireSync(confirmed === true && editor.syncSavedDecks.some(deck => deck.id === localId), 'confirmation_required');
+                const context = await bind(true);
+                await withScope(context, (space, decks, state) => {
+                    const deck = decks.find(item => item.id === localId);
+                    requireSync(deck, 'editor_changed');
+                    // Explicit enrollment in another account/generation
+                    // gets a new incarnation; never reuse the other scope ID.
+                    const elsewhere = Object.values(state.scopes).some(other =>
+                        other !== space && !!other.entries[deck.syncId]);
+                    identify(deck, elsewhere && !space.entries[deck.syncId] ? null : deck);
+                    const previous = space.entries[deck.syncId];
+                    requireSync(!previous?.detached && !previous?.deleted, 'retired_identity');
+                    requireSync(previous || !space.seen[deck.syncId], 'unlinked_remote');
+                    revoked.delete(deck.syncId);
+                    space.entries[deck.syncId] = { revision: '0', base: null, ...previous, paused: false, dirty: true,
+                        draft: structuredClone(deck) };
+                });
+            }),
+            pause: async (id, confirmed) => {
+                requireSync(confirmed === true, 'confirmation_required');
+                // Local revocation works offline. Keep an uncertain request
+                // frozen for reconciliation if the user explicitly re-enrolls.
+                const key = editor.syncState?.selected;
+                requireSync(scope(editor.syncState, key)?.entries[id], 'consent_required');
+                revoked.add(id);
+                await editor.syncChange(state => {
+                    const entry = scope(state, key)?.entries[id];
+                    requireSync(entry, 'consent_required');
+                    entry.paused = true;
+                });
+            },
+            sync: () => exclusive(async () => {
+                await editor.saveQueue;
+                const context = await bind();
+                if (!context.key) return { entries: [], available: [] };
+                const entries = scope(editor.syncState).entries;
+                // Reconcile uncertain sends before consuming the change log.
+                for (const [id, entry] of Object.entries(entries)) if (entry.pending) await push(context, id);
+                for (let page = 0; page < 20; page++) {
+                    if (!await pull(context)) break;
+                    if (page === 19) throw error('more_pages');
+                }
+                for (const id of Object.keys(entries)) await push(context, id);
+                await pull(context);
+                return overview();
+            }),
+            choose: (id, revision, choice, confirmed) => exclusive(async () => {
+                requireSync(confirmed === true && ['local', 'remote'].includes(choice), 'confirmation_required');
+                const context = await bind();
+                const observed = scope(editor.syncState, context.key)?.seen[id];
+                const linked = scope(editor.syncState, context.key)?.entries[id];
+                const local = json(bySyncId(editor.syncSavedDecks, id));
+                requireSync(observed?.revision === revision && latest(revision, linked?.revision ?? '0') &&
+                    !linked?.paused && !linked?.detached && !linked?.pending, 'editor_changed');
+                requireSync(choice === 'remote' || linked, 'unlinked_remote');
+                const projected = choice === 'remote' && !observed.deleted ? await materialize(observed.deck) : null;
+                await withScope(context, (space, decks) => {
+                    const current = space.entries[id], live = bySyncId(decks, id);
+                    requireSync(space.seen[id]?.revision === revision && current?.revision === linked?.revision &&
+                        json(live) === local, 'editor_changed');
+                    if (choice === 'local' && observed.deleted) {
+                        requireSync(live, 'editor_changed');
+                        identify(live);
+                        space.entries[live.syncId] = { revision: '0', base: null, dirty: true, draft: structuredClone(live) };
+                    } else if (choice === 'local') {
+                        if (live) {
+                            for (const row of live.cards) {
+                                if (observed.rowTombstones.includes(row.syncId)) row.syncId = crypto.randomUUID();
+                            }
+                        }
+                    } else if (projected) {
+                        requireSync(current || !live, 'unlinked_remote');
+                        if (live) {
+                            if (current?.dirty) {
+                                const backup = structuredClone(live);
+                                backup.id = crypto.randomUUID();
+                                backup.name = backup.name.slice(0, 230) + ' (cópia local)';
+                                delete backup.syncId;
+                                for (const row of backup.cards) delete row.syncId;
+                                decks.push(backup);
+                            }
+                            live.name = projected.name;
+                            live.cards = projected.cards;
+                        } else decks.push(projected);
+                    } else if (live) {
+                        // Keep the local deck as a private copy. Its prior
+                        // account identity is permanently retired.
+                        identify(live);
+                    }
+                    const dirty = choice === 'local' && !observed.deleted;
+                    space.entries[id] = { revision, base: observed.deck, dirty,
+                        deleted: observed.deleted || (dirty && !live),
+                        ...(dirty ? { draft: live ? structuredClone(live) : null } : {}) };
+                });
+            }),
+        };
+    }
+
+    return { empty, capture, replaceLibrary, create, transport, selectedOwner };
+})();
+
+// SPDX-License-Identifier: GPL-3.0-only
+const MiauAccount = (() => {
+    'use strict';
+    // Registration, redirect and RPC gates live in the release build.
+    // There is no user-configurable issuer or server URL.
+    const release = null;
+    const failure = code => Object.assign(new Error(code), { code });
+    const sessionKey = 'miau-decks-account-v1';
+    const memory = () => {
+        let value;
+        return { read: () => value, write: record => { value = record; } };
+    };
+
+    function obsidianStorage(secretStorage) {
+        if (!secretStorage?.getSecret || !secretStorage?.setSecret) return memory();
+        return {
+            read: () => JSON.parse(secretStorage.getSecret(sessionKey) || 'null'),
+            write: record => secretStorage.setSecret(sessionKey, record === null ? '' : JSON.stringify(record)),
+        };
+    }
+
+    async function localOwner(storage) {
+        // Local ownership proof only: no OAuth refresh/network and never
+        // expose or serialize the credential in an editor snapshot.
+        try {
+            const saved = await storage.read();
+            return saved?.signedOut !== true && typeof saved?.owner === 'string' && saved.owner &&
+                typeof saved.refresh === 'string' && saved.refresh && typeof saved.clientId === 'string' &&
+                saved.clientId ? saved.owner : null;
+        } catch { return null; }
+    }
+    function base64url(bytes) {
+        return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function create({ issuer, clientId, redirect, publishableKey, launch, storage, request = fetch, now = Date.now }) {
+        const origin = new URL(issuer);
+        const callback = new URL(redirect);
+        if (origin.protocol !== 'https:' || origin.origin !== issuer || !clientId || !publishableKey ||
+            !['https:', 'obsidian:'].includes(callback.protocol) || callback.search || callback.hash ||
+            callback.username || callback.password || !callback.hostname) throw failure('oauth_config');
+
+        let queue = Promise.resolve();
+        let lifecycle = 0;
+        let credentialEpoch = 0;
+        let signedOut = false;
+        let access = null;
+        let loginAbort = null;
+        const serialize = work => {
+            const job = queue.then(work);
+            queue = job.catch(() => {});
+            return job;
+        };
+        function check(expected) {
+            if (lifecycle !== expected) throw failure('session_changed');
+        }
+        async function api(path, options = {}) {
+            let response;
+            try {
+                response = await request(new URL('/auth/v1/' + path, origin), {
+                    ...options, headers: { ...options.headers, apikey: publishableKey },
+                    redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+                    signal: AbortSignal.timeout(20000),
+                });
+            } catch {
+                throw failure('offline');
+            }
+            if (!response.ok) throw failure(response.status === 429 || response.status >= 500 ? 'offline' : 'oauth_rejected');
+            if (response.status === 204 || path.startsWith('logout?')) return null;
+            try { return await response.json(); }
+            catch { throw failure('oauth_response'); }
+        }
+        async function exchange(form, expected, previous) {
+            const tokens = await api('oauth/token', {
+                method: 'POST', body: new URLSearchParams({ ...form, client_id: clientId }),
+            });
+            const token = tokens?.access_token;
+            const refresh = tokens?.refresh_token ?? previous?.refresh;
+            if (typeof token !== 'string' || !token || typeof refresh !== 'string' || !refresh ||
+                tokens.token_type?.toLowerCase?.() !== 'bearer' ||
+                !Number.isFinite(tokens.expires_in) || tokens.expires_in <= 0) throw failure('oauth_response');
+            check(expected);
+            let user;
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    user = await api('oauth/userinfo', { headers: { Authorization: 'Bearer ' + token } });
+                    break;
+                } catch (error) {
+                    check(expected);
+                    if (error.code !== 'offline' || attempt === 2) throw error;
+                }
+            }
+            check(expected);
+            if (typeof user?.sub !== 'string' || !user.sub || typeof user.email !== 'string' ||
+                !user.email || user.email_verified !== true || (previous && previous.owner !== user.sub)) {
+                throw failure('oauth_identity');
+            }
+            await storage.write({ owner: user.sub, refresh, clientId });
+            check(expected);
+            access = { owner: user.sub, email: user.email, token, expires: now() + 1000 * tokens.expires_in };
+            return access;
+        }
+        function invalidate() {
+            lifecycle++;
+            credentialEpoch++;
+            signedOut = true;
+            loginAbort?.abort();
+            access = null;
+        }
+        async function clearSession() {
+            // Replace the refresh credential before attempting removal. If
+            // removal is denied, the durable value can only restore signed-out.
+            let marked = false;
+            try {
+                await storage.write({ signedOut: true });
+                marked = true;
+            } catch {
+                // Still attempt removal if the store refused replacement.
+            }
+            try { await storage.write(null); }
+            catch { throw failure(marked ? 'session_remove_failed' : 'session_clear_failed'); }
+        }
+        const restorable = saved => saved && saved.signedOut !== true && saved.clientId === clientId &&
+            typeof saved.owner === 'string' && saved.owner && typeof saved.refresh === 'string' && saved.refresh;
+        function credential() {
+            const expected = lifecycle;
+            return serialize(async () => {
+                check(expected);
+                if (signedOut) return null;
+                if (!access || access.expires <= now() + 30000) {
+                    // Existing leases stop authorizing work as soon as a
+                    // refresh starts, including failed and slow rotations.
+                    credentialEpoch++;
+                    access = null;
+                    const saved = await storage.read();
+                    check(expected);
+                    if (!restorable(saved)) return null;
+                    try {
+                        await exchange({ grant_type: 'refresh_token', refresh_token: saved.refresh }, expected, saved);
+                    } catch (error) {
+                        check(expected);
+                        if (['oauth_identity', 'oauth_rejected'].includes(error.code)) {
+                            invalidate();
+                            await clearSession();
+                        }
+                        throw error;
+                    }
+                }
+                check(expected);
+                const issued = credentialEpoch;
+                return { ...access, isCurrent: () => lifecycle === expected && credentialEpoch === issued };
+            });
+        }
+        return {
+            async status() {
+                const active = await credential();
+                return active?.isCurrent() ? { owner: active.owner, email: active.email } : null;
+            },
+            credential,
+            signIn() {
+                const expected = lifecycle;
+                return serialize(async () => {
+                    check(expected);
+                    if (access || (!signedOut && restorable(await storage.read()))) throw failure('already_signed_in');
+                    check(expected);
+                    const abort = new AbortController();
+                    loginAbort = abort;
+                    let timer;
+                    try {
+                        const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+                        const state = base64url(crypto.getRandomValues(new Uint8Array(32)));
+                        const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256',
+                            new TextEncoder().encode(verifier))));
+                        const url = new URL('/auth/v1/oauth/authorize', origin);
+                        url.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect,
+                            state, code_challenge: challenge, code_challenge_method: 'S256', scope: 'email' });
+                        const started = now();
+                        const cancelled = new Promise((_, reject) => {
+                            abort.signal.addEventListener('abort', () => reject(failure('oauth_cancelled')), { once: true });
+                            timer = setTimeout(() => abort.abort(), 600000);
+                        });
+                        if (abort.signal.aborted) throw failure('oauth_cancelled');
+                        const returned = await Promise.race([cancelled, launch(url.href, abort.signal)]);
+                        check(expected);
+                        const result = new URL(returned);
+                        const params = result.searchParams;
+                        const codes = params.getAll('code');
+                        const states = params.getAll('state');
+                        const fragment = result.href.includes('#');
+                        result.search = '';
+                        if (fragment || result.href !== callback.href || now() < started || now() - started > 600000 ||
+                            states.length !== 1 || states[0] !== state || codes.length !== 1 || !codes[0] ||
+                            params.has('error')) throw failure('oauth_callback');
+                        const active = await exchange({ grant_type: 'authorization_code', redirect_uri: redirect,
+                            code: codes[0], code_verifier: verifier }, expected);
+                        check(expected);
+                        signedOut = false;
+                        return { owner: active.owner, email: active.email };
+                    } finally {
+                        clearTimeout(timer);
+                        abort.abort();
+                        loginAbort = null;
+                    }
+                });
+            },
+            revoke() {
+                invalidate();
+                return serialize(clearSession);
+            },
+            signOut() {
+                const previous = access;
+                invalidate();
+                return serialize(async () => {
+                    // Try server revocation even if local cleanup reports a
+                    // failure. The result never makes this session current.
+                    const cleanupError = await clearSession().then(() => null, error => error);
+                    let revoked = false;
+                    if (previous && previous.expires > now()) {
+                        try {
+                            await api('logout?scope=local', {
+                                method: 'POST', headers: { Authorization: 'Bearer ' + previous.token },
+                            });
+                            revoked = true;
+                        } catch {
+                            // Local logout already took effect.
+                        }
+                    }
+                    if (cleanupError) throw cleanupError;
+                    return { revoked };
+                });
+            },
+        };
+    }
+
+    function settings(root, platformStorage, platform, editor) {
+        root.createEl('h3', { text: 'Conta Miau' });
+        const status = root.createEl('p', { attr: { role: 'status' } });
+        // A release configuration can only be added after server-side
+        // rejection of PKCE plain has been verified at the authorize endpoint.
+        const config = release?.pkceS256Enforced === true ? release[platform] : null;
+        if (!config) {
+            status.textContent = 'A Conta Miau está indisponível nesta versão. Seus decks continuam disponíveis neste dispositivo.';
+            return;
+        }
+        const account = editor.deckAccount ??= create({ ...config, storage: platformStorage() });
+        const sync = editor.enableDeckSync(account, DeckEditorSync.transport(config));
+        const login = root.createEl('button', { text: 'Entrar na Conta Miau', attr: { type: 'button' } });
+        const logout = root.createEl('button', { text: 'Sair da conta', attr: { type: 'button' } });
+        const controls = root.createDiv();
+        const messages = {
+            offline: 'Sem conexão. Seus decks e as alterações pendentes estão salvos neste dispositivo.',
+            unverified_catalog: 'Não foi possível confirmar uma impressão ou arte. O deck local foi preservado.',
+            unverified_art: 'Não foi possível carregar a arte da nuvem. O deck local foi preservado.',
+            unrepresentable_deck: 'Este editor não consegue abrir todas as cartas da versão da nuvem.',
+            more_pages: 'O histórico foi salvo até aqui. Clique em Sincronizar agora para continuar.',
+            editor_changed: 'O deck mudou durante a ação. Confira as alterações e tente novamente.',
+        };
+        let busy = false;
+        function button(parent, text, work) {
+            const control = parent.createEl('button', { text, attr: { type: 'button' } });
+            control.onclick = () => update(work);
+        }
+        function confirmed(prompt, work) {
+            return async () => {
+                if (root.ownerDocument.defaultView.confirm(prompt)) await work();
+            };
+        }
+        function render() {
+            controls.empty();
+            const { entries, available } = sync.overview();
+            button(controls, 'Sincronizar agora', sync.sync);
+            for (const deck of editor.decks) {
+                const entry = entries.find(item => item.id === deck.syncId);
+                if (entry && !entry.paused) continue;
+                button(controls, 'Sincronizar ' + deck.name, confirmed(
+                    'Enviar as alterações de “' + deck.name + '” para esta Conta Miau?',
+                    () => sync.enroll(deck.id, true)));
+            }
+            for (const entry of entries) {
+                if (entry.paused) continue;
+                const row = controls.createDiv();
+                if (entry.conflict) {
+                    const remote = entry.conflict;
+                    const description = remote.deleted ? 'Deck excluído na nuvem' : 'Versão diferente na nuvem';
+                    row.createEl('p', { text: entry.name + ' · ' + description });
+                    button(row, remote.deleted ? 'Manter como novo deck sincronizado' : 'Manter minha versão',
+                        confirmed('Usar a versão deste dispositivo nesta Conta Miau?',
+                            () => sync.choose(entry.id, remote.revision, 'local', true)));
+                    button(row, remote.deleted ? 'Parar de sincronizar esta cópia' : 'Usar versão da nuvem',
+                        confirmed(remote.deleted ? 'Manter uma cópia neste dispositivo?' : 'Substituir o deck local pela versão da nuvem?',
+                            () => sync.choose(entry.id, remote.revision, 'remote', true)));
+                } else if (entry.pending) row.createEl('p', { text: entry.name + ' · Salvo neste dispositivo, sincronização pendente' });
+                button(row, 'Pausar sincronização de ' + entry.name, () => sync.pause(entry.id, true));
+            }
+            for (const remote of available) {
+                button(controls, 'Adicionar ' + remote.deck.name + ' da nuvem', confirmed(
+                    'Adicionar este deck da nuvem e sincronizar suas próximas edições?',
+                    () => sync.choose(remote.deckId, remote.revision, 'remote', true)));
+            }
+        }
+        async function update(action) {
+            if (busy) return;
+            busy = true;
+            login.disabled = logout.disabled = true;
+            controls.setAttribute('inert', '');
+            status.textContent = 'Aguarde…';
+            let message = '';
+            try { await action(); }
+            catch (error) { message = messages[error.code] ?? 'Não foi possível concluir a ação. Seus decks locais estão disponíveis.'; }
+            try {
+                const session = await sync.status();
+                status.textContent = message || session?.email || 'Você pode usar seus decks sem entrar.';
+                login.hidden = !!session;
+                logout.hidden = !session;
+                controls.hidden = !session;
+                if (session) render();
+            } catch {
+                status.textContent = message || 'Sem acesso à Conta Miau. Você ainda pode editar seus decks locais.';
+                login.hidden = true;
+                logout.hidden = false;
+                controls.hidden = true;
+            } finally {
+                busy = false;
+                login.disabled = logout.disabled = false;
+                controls.removeAttribute('inert');
+            }
+        }
+        login.onclick = () => update(sync.signIn);
+        logout.onclick = () => update(sync.signOut);
+        void update(async () => {});
+    }
+
+    return {
+        create, settings, localOwner,
+        obsidianStorage,
+    };
+})();
+
+"use strict";
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright Clara Cavalcante. Applies to the original plugin code only.
 Object.defineProperty(exports, "__esModule", { value: true });
 // @ts-nocheck
@@ -630,7 +2071,7 @@ function suggestionAdditionRows(rows,plan){
     }else result.push({name:plan.card.name,count:1,board:'Main',owned:0});
     return result;
 }
-function snapshotRows(rows){return JSON.stringify(rows);}
+function snapshotRows(rows){return JSON.stringify(rows,(key,value)=>key==='syncId'?undefined:value);}
 function preserveImportedRows(parsed,oldRows){
     const oldLeaders=oldRows.filter(r=>r.board==='Commander');
     const preserve=oldLeaders.length>0&&oldLeaders.length<=2&&!parsed.some(r=>r.board==='Commander')&&oldLeaders.every(old=>old.count===1&&parsed.filter(r=>canon(r.name)===canon(old.name)).length===1&&parsed.some(r=>r.board==='Main'&&r.count===1&&canon(r.name)===canon(old.name)));
@@ -639,7 +2080,7 @@ function preserveImportedRows(parsed,oldRows){
         const byName=oldRows.filter(old=>canon(old.name)===canon(r.name));
         const existing=source.length===1?source[0]:byName.length===1&&parsed.filter(other=>canon(other.name)===canon(r.name)).length===1?byName[0]:null;
         const next=preserve&&oldLeaders.some(old=>canon(old.name)===canon(r.name))?{...r,board:'Commander'}:{...r};
-        return existing?{...next,owned:Math.min(r.count,owned(existing)),note:existing.note||'',...(Array.isArray(existing.functions)?{functions:sanitizeRoles(existing.functions)}:{}),...(existing.preferredArt?{preferredArt:existing.preferredArt}:{})}:next;
+        return existing?{...next,owned:Math.min(r.count,owned(existing)),note:existing.note||'',...(Array.isArray(existing.functions)?{functions:sanitizeRoles(existing.functions)}:{}),...(existing.preferredArt?{preferredArt:existing.preferredArt}:{}),...Object.fromEntries(['syncId','oracleId','printingId','printingRef','artPrintingId'].filter(key=>existing[key]!==undefined).map(key=>[key,existing[key]]))}:next;
     });
 }
 async function jsonRequest(args){ const r=await S.requestUrl({...args,throw:false});if(r.status && (r.status<200||r.status>=300)){const e=Error('HTTP '+r.status);e.status=r.status;throw e;}return r.json ?? JSON.parse(r.text); }
@@ -931,8 +2372,8 @@ class MiauDecksView extends obsidian_1.ItemView {
     }
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Miau Decks'; }
-    async onOpen() { this.tokenClosed=false;this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
-    async onClose() { this.tokenClosed=true;this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.bulkRemovalModal?.close();this.bulkSelection=null;this.tokenModal?.close();this.contentEl.empty(); }
+    async onOpen() { this.plugin.editorViews?.add(this);this.tokenClosed=false;this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
+    async onClose() { this.plugin.editorViews?.delete(this);this.tokenClosed=true;this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.bulkRemovalModal?.close();this.bulkSelection=null;this.tokenModal?.close();this.contentEl.empty(); }
     render({preserveScroll=true}={}) {
         if(this.artPicker&&!this.artPicker.selectionCurrent())this.closeArtPicker();
         if(this.tokenModal&&(this.tokenModal.tokenDeck!==this.deck||!this.tokensForDeck().tokens.some(t=>t.id===this.tokenModal.tokenId)))this.tokenModal.close();
@@ -1241,7 +2682,15 @@ class MiauDecksView extends obsidian_1.ItemView {
         const deck = this.plugin.getActiveDeck();
         if (!deck || this.plugin.decks.length <= 1)
             return;
-        const confirmed = window.confirm(`Excluir o deck “${deck.name}”?`);
+        // A linked deletion may happen immediately after restart, before
+        // opening settings constructs the controller. Warn from the durable
+        // scope, rather than assuming the deck is private at that point.
+        const syncState = this.plugin.syncState;
+        const entry = syncState?.scopes?.[syncState.selected]?.entries?.[deck.syncId];
+        const linked = entry && !entry.paused && !entry.detached && !entry.deleted;
+        const confirmed = window.confirm(linked
+            ? `Excluir o deck “${deck.name}” neste dispositivo e na próxima sincronização?`
+            : `Excluir o deck “${deck.name}”?`);
         if (!confirmed)
             return;
         const index = this.plugin.decks.findIndex(d => d.id === deck.id);
@@ -2389,6 +3838,7 @@ class MiauDecksSettingTab extends obsidian_1.PluginSettingTab {
         config('reef','Chave ReefAPI (LigaMagic)','Necessária para cotar LigaMagic; cada consulta usa quatro créditos.');
         root.createEl('a',{text:'Gerenciar chave ReefAPI',href:'https://reefapi.com/docs',attr:{target:'_blank',rel:'noopener noreferrer'}});
         new S.Setting(root).setName('Abrir em nova janela por padrão').setDesc('No desktop, abrir Miau Decks separado da janela principal.').addToggle(t=>t.setValue(this.plugin.settings.openInNewWindow).onChange(async v=>{this.plugin.settings.openInNewWindow=v;await this.plugin.saveSettings();}));
+        MiauAccount.settings(root, () => MiauAccount.obsidianStorage(this.app.secretStorage), 'obsidian', this.plugin);
         new obsidian_1.Setting(root).setName('Cartas parecidas').addSlider(s => s.setLimits(3, 12, 1).setValue(this.plugin.settings.maxSimilar).setDynamicTooltip().onChange(async (v) => { this.plugin.settings.maxSimilar = v; await this.plugin.saveSettings(); }));
     }
 }
@@ -2400,6 +3850,7 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         this.sessionSecrets={};this.secretEpoch=0;this.priceQuotes=Object.create(null);this.pendingPrices=new Map();this.saveQueue=Promise.resolve();this.scryQueue=Promise.resolve();this.scryLast=0;this.scryBlockedUntil=0;
         this.decks = [];
         this.activeDeckId = null;
+        this.editorViews = new Set();
     }
     getSecret(provider){const ref=this.settings[provider+'Secret'];return (ref&&this.app.secretStorage?.getSecret(ref))||this.sessionSecrets[provider]||'';}
     scry(args){const run=async()=>{if(Date.now()<this.scryBlockedUntil){const e=Error('Limite temporário');e.status=429;throw e;}const wait=Math.max(0,120-(Date.now()-this.scryLast));if(wait)await new Promise(r=>setTimeout(r,wait));this.scryLast=Date.now();try{return await requestScry(args);}catch(e){if(e.status===429||e.status===403)this.scryBlockedUntil=Date.now()+60000;throw e;}};const task=this.scryQueue.then(run);this.scryQueue=task.catch(()=>{});return task;}
@@ -2456,11 +3907,193 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         }
         if (!this.decks.length)
             this.decks = [{ id: makeId(), name: 'Meu deck', cards: [] }];
+        if (raw.editorSync !== undefined) {
+            if (raw.editorSync?.schema !== 2 || !raw.editorSync.scopes) throw Error('Diário de decks inválido');
+            this.syncState = raw.editorSync;
+            this.syncSavedDecks = JSON.parse(JSON.stringify(this.decks));
+        }
         this.activeDeckId = (_e = raw.activeDeckId) !== null && _e !== void 0 ? _e : this.decks[0].id;
         if (!this.decks.some(d => d.id === this.activeDeckId))
             this.activeDeckId = this.decks[0].id;
     }
-    async persistDecks(activeId = this.activeDeckId) { this.activeDeckId=activeId??this.activeDeckId;const job=this.saveQueue.then(()=>this.saveData({settings:this.settings,decks:this.decks,activeDeckId:this.activeDeckId,priceQuotes:this.priceQuotes,exchange:{quote:this.exchangeQuote,attemptedDay:this.exchangeAttemptDay}}));this.saveQueue=job.catch(()=>{});await job; }
+    editorData() {
+        return { settings:this.settings, decks:this.decks, activeDeckId:this.activeDeckId, priceQuotes:this.priceQuotes,
+            exchange:{quote:this.exchangeQuote,attemptedDay:this.exchangeAttemptDay} };
+    }
+    queueEditorWrite(work) {
+        const job = this.saveQueue.then(work);
+        this.saveQueue = job.catch(() => {});
+        return job;
+    }
+    async writeEditor(data, state) {
+        if (this.syncWriteFailed) throw Error('Recarregue o armazenamento local');
+        if (!state) {
+            if (!this.syncController) return this.saveData(data);
+            const snapshot = JSON.parse(JSON.stringify(data));
+            await this.saveData(snapshot);
+            this.syncSavedDecks = snapshot.decks;
+            return;
+        }
+        const snapshot = JSON.parse(JSON.stringify({ ...data, editorSync: state }));
+        try {
+            await this.saveSyncData(snapshot);
+        } catch (error) {
+            this.syncWriteFailed = true;
+            throw error;
+        }
+        this.syncState = state;
+        this.syncSavedDecks = snapshot.decks;
+    }
+    localSyncOwner() {
+        return MiauAccount.localOwner(MiauAccount.obsidianStorage(this.app.secretStorage));
+    }
+    async persistDecks(activeId = this.activeDeckId) {
+        this.activeDeckId = activeId ?? this.activeDeckId;
+        return this.queueEditorWrite(async () => {
+            const state = this.syncState && structuredClone(this.syncState);
+            if (state) {
+                // The persistent journal is active even before the settings
+                // panel constructs a controller. No network access is needed.
+                // Without matching durable local session ownership, freeze
+                // old scopes; edits remain private and require consent again.
+                if (state.selected != null) {
+                    const owner = await this.localSyncOwner();
+                    if (!owner || owner !== DeckEditorSync.selectedOwner(state)) state.selected = null;
+                }
+                DeckEditorSync.capture(state, this.decks, this.syncSavedDecks);
+            }
+            return this.writeEditor(this.editorData(), state);
+        });
+    }
+    syncChange(change) {
+        return this.queueEditorWrite(async () => {
+            if (this.replacing || this.syncWriteFailed ||
+                JSON.stringify(this.decks) !== JSON.stringify(this.syncSavedDecks)) {
+                throw Object.assign(new Error('editor_changed'), { code: 'editor_changed' });
+            }
+            const state = structuredClone(this.syncState ?? DeckEditorSync.empty());
+            const before = this.syncSavedDecks;
+            const decks = structuredClone(before);
+            change(state, decks);
+            // Apply changes synchronously. Later edits see these objects and
+            // enter the same save queue, including while storage is pending.
+            const changed = JSON.stringify(decks) !== JSON.stringify(before);
+            if (changed) this.applySyncDecks(decks);
+            try {
+                await this.writeEditor({ ...this.editorData(), decks }, state);
+            } catch (error) {
+                if (changed && JSON.stringify(this.decks) === JSON.stringify(decks)) this.applySyncDecks(before);
+                throw error;
+            }
+            // The view subscribes only while open. Changes to identity alone
+            // leave selection and scroll intact.
+            if (changed && snapshotRows(before) !== snapshotRows(decks)) {
+                for (const view of this.editorViews) {
+                    view.deck = this.getActiveDeck()?.cards ?? [];
+                    if (view.selectedRow && !view.deck.includes(view.selectedRow)) view.resetSelection();
+                    view.render();
+                }
+            }
+        });
+    }
+    applySyncDecks(decks) {
+        const liveById = new Map(this.decks.map(deck => [deck.id, deck]));
+        this.decks = decks.map(next => {
+            const live = liveById.get(next.id);
+            if (!live) return structuredClone(next);
+            if (JSON.stringify(live) === JSON.stringify(next)) return live;
+            if (snapshotRows(live.cards) === snapshotRows(next.cards)) {
+                // Assign identities without invalidating existing row refs.
+                live.cards.forEach((row, index) => {
+                    const id = next.cards[index].syncId;
+                    if (id === undefined) delete row.syncId;
+                    else row.syncId = id;
+                });
+            } else live.cards.splice(0, live.cards.length, ...structuredClone(next.cards));
+            live.name = next.name;
+            if (next.syncId === undefined) delete live.syncId;
+            else live.syncId = next.syncId;
+            return live;
+        });
+    }
+    enableDeckSync(account, rpc) {
+        if (this.syncController) return this.syncController;
+        this.syncSavedDecks ??= JSON.parse(JSON.stringify(this.decks));
+        this.syncController = DeckEditorSync.create({ editor: this, account, rpc,
+            project: deck => this.projectSyncDeck(deck),
+            materialize: deck => this.materializeSyncDeck(deck) });
+        return this.syncController;
+    }
+    async syncCatalog(name, printingId, ref) {
+        const url = printingId ? API + '/cards/' + encodeURIComponent(printingId) :
+            API + '/cards/' + [ref.set, ref.number, ref.lang].map(encodeURIComponent).join('/');
+        let card;
+        try { card = await this.scry({url}); }
+        catch (failure) {
+            if (!failure.status || failure.status === 429 || failure.status >= 500) {
+                throw Object.assign(new Error('offline'), { code: 'offline' });
+            }
+        }
+        if (!confirmedPrintSearch(card) || (printingId && card.id !== printingId) ||
+            (ref && (card.set !== ref.set || card.collector_number !== ref.number || card.lang !== ref.lang)) ||
+            !cardAliases(card).includes(canon(name))) {
+            throw Object.assign(new Error('unverified_catalog'), { code: 'unverified_catalog' });
+        }
+        return card;
+    }
+    async syncProof(row) {
+        const { printingId = null, printingRef = null, oracleId = null } = row;
+        const artPrintingId = row.preferredArt?.printingId ?? row.artPrintingId ?? null;
+        if (!printingId && !printingRef && !oracleId && !artPrintingId) return null;
+        const original = printingId || printingRef ? await this.syncCatalog(row.name, printingId, printingRef) : null;
+        const art = artPrintingId ? await this.syncCatalog(row.name, artPrintingId) : null;
+        const oracle = original?.oracle_id ?? art?.oracle_id;
+        if (!oracle || (art && art.oracle_id !== oracle) || (oracleId && oracleId !== oracle) ||
+            (row.preferredArt && row.preferredArt.oracleId !== oracle)) {
+            throw Object.assign(new Error('unverified_catalog'), { code: 'unverified_catalog' });
+        }
+        return { proof: { oracleId: oracle, printingId, artPrintingId, printingRef }, art };
+    }
+    async projectSyncDeck(deck) {
+        const proofs = new Map();
+        for (const row of deck.cards) proofs.set(row, (await this.syncProof(row))?.proof);
+        return DeckSyncV2.projectLocal(deck, row => proofs.get(row));
+    }
+    async materializeSyncDeck(deck) {
+        const local = { id: makeId(), syncId: deck.id, name: deck.name, cards: [] };
+        const rows = new Set();
+        for (const row of deck.rows) {
+            const { id, functions, artPrintingId, ...values } = row;
+            const card = { ...values, syncId: id };
+            for (const key of ['oracleId', 'printingId', 'printingRef']) if (card[key] === null) delete card[key];
+            if (functions !== null) card.functions = functions;
+            const proof = await this.syncProof({ ...card, artPrintingId });
+            if (artPrintingId) {
+                card.preferredArt = artPreference(proof.art, row.oracleId);
+                if (!card.preferredArt) throw Object.assign(new Error('unverified_art'), { code: 'unverified_art' });
+            }
+            if (rows.has(rowKey(card))) throw Object.assign(new Error('unrepresentable_deck'), { code: 'unrepresentable_deck' });
+            rows.add(rowKey(card));
+            local.cards.push(card);
+            if (proof && JSON.stringify(Object.values(proof.proof)) !==
+                JSON.stringify([row.oracleId, row.printingId, artPrintingId, row.printingRef])) {
+                throw Object.assign(new Error('unverified_catalog'), { code: 'unverified_catalog' });
+            }
+        }
+        return local;
+    }
+    async saveSyncData(data) {
+        const adapter = this.app.vault.adapter;
+        const directory = this.manifest.dir ?? this.app.vault.configDir + '/plugins/' + this.manifest.id;
+        const path = directory + '/data.json';
+        const temporary = path + '.sync-' + crypto.randomUUID();
+        try {
+            await adapter.write(temporary, JSON.stringify(data));
+            await adapter.rename(temporary, path);
+        } finally {
+            try { if (await adapter.exists(temporary)) await adapter.remove(temporary); } catch { /* original write result prevails */ }
+        }
+    }
     async setActiveDeck(id) { if (this.decks.some(d => d.id === id)) {
         this.activeDeckId = id;
         await this.persistDecks(id);

@@ -11,8 +11,8 @@ const MAX_DECKS = 200;
 const MAX_ROWS_PER_DECK = 2000;
 const MAX_TOTAL_ROWS = 20000;
 const MAX_DECK_CARDS = 100000;
-const DECK_FIELDS = new Set(['id', 'name', 'cards']);
-const ROW_FIELDS = new Set(['name', 'count', 'board', 'owned', 'note', 'functions', 'preferredArt']);
+const DECK_FIELDS = new Set(['id', 'name', 'cards', 'syncId']);
+const ROW_FIELDS = new Set(['name', 'count', 'board', 'owned', 'note', 'functions', 'preferredArt', 'syncId', 'oracleId', 'printingId', 'printingRef']);
 const hasOnlyFields = (record, fields) => isRecord(record) && Object.keys(record).every(key => fields.has(key));
 
 function validatePortableSnapshot(data) {
@@ -20,6 +20,12 @@ function validatePortableSnapshot(data) {
     throw Error('Biblioteca de decks inválida ou acima do limite local');
   }
   const ids = new Set();
+  const syncIds = new Set();
+  function checkSyncId(value) {
+    if (value === undefined) return;
+    if (!DeckSync.isId(value) || syncIds.has(value)) throw Error('Identidade de sincronização inválida');
+    syncIds.add(value);
+  }
   let totalRows = 0;
   for (const deck of data.decks) {
     if (!hasOnlyFields(deck, DECK_FIELDS) || !hasText(deck.id) || deck.id.length > 128 || ids.has(deck.id)
@@ -28,6 +34,7 @@ function validatePortableSnapshot(data) {
       throw Error('Deck inválido ou acima do limite local');
     }
     ids.add(deck.id);
+    checkSyncId(deck.syncId);
     totalRows += deck.cards.length;
     if (totalRows > MAX_TOTAL_ROWS) throw Error('Muitas cartas na biblioteca');
     const rows = new Set();
@@ -38,6 +45,7 @@ function validatePortableSnapshot(data) {
           || (row.functions && new Set(row.functions).size !== row.functions.length)) {
         throw Error('Carta inválida ou acima do limite local');
       }
+      checkSyncId(row.syncId);
       const key = rowKey(row);
       if (rows.has(key)) throw Error('Carta ambígua: nome e categoria duplicados');
       rows.add(key);
@@ -50,6 +58,10 @@ function validatePortableSnapshot(data) {
   }
   if (data.priceQuotes != null && !isRecord(data.priceQuotes)) {
     throw Error('Cotações inválidas');
+  }
+  if (Object.hasOwn(data, 'editorSync') &&
+      (data.editorSync?.schema !== 2 || !isRecord(data.editorSync.scopes))) {
+    throw Error('Diário de decks inválido');
   }
   const text = JSON.stringify(data);
   if (new TextEncoder().encode(text).byteLength > SNAPSHOT_BYTE_LIMIT) {
@@ -308,7 +320,7 @@ class Menu {
 }
 
 const routes = new Map([
-  ['https://api.scryfall.com', { GET: /^\/cards\/(search|named)$/, POST: /^\/cards\/collection$/ }],
+  ['https://api.scryfall.com', { GET: /^\/cards\/(?:search|named|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{2,8}\/[a-z0-9*._%~-]{1,160}\/[a-z]{2,8})$/i, POST: /^\/cards\/collection$/ }],
   ['https://api2.moxfield.com', { GET: /^\/v2\/decks\/all\/[A-Za-z0-9_-]{22}$/ }],
   ['https://mypcards.com', { GET: /^\/api\/v1\/magic\/carta\/[^/]+$/ }],
   ['https://api.reefapi.com', { POST: /^\/ligamagic\/v1\/card$/ }],
@@ -361,6 +373,10 @@ const browserHost = {
         this.failStorage();
         throw error;
       }
+    }
+    async saveSyncData(data) {
+      if (this.replacing) throw Error('Importação em andamento');
+      await this.replaceData({ ...portableData(data), editorSync: data.editorSync });
     }
     async replaceData(data) {
       if (this.storageFailed) throw Error('Armazenamento bloqueado; recarregue os dados');

@@ -634,7 +634,7 @@ function suggestionAdditionRows(rows,plan){
     }else result.push({name:plan.card.name,count:1,board:'Main',owned:0});
     return result;
 }
-function snapshotRows(rows){return JSON.stringify(rows);}
+function snapshotRows(rows){return JSON.stringify(rows,(key,value)=>key==='syncId'?undefined:value);}
 function preserveImportedRows(parsed,oldRows){
     const oldLeaders=oldRows.filter(r=>r.board==='Commander');
     const preserve=oldLeaders.length>0&&oldLeaders.length<=2&&!parsed.some(r=>r.board==='Commander')&&oldLeaders.every(old=>old.count===1&&parsed.filter(r=>canon(r.name)===canon(old.name)).length===1&&parsed.some(r=>r.board==='Main'&&r.count===1&&canon(r.name)===canon(old.name)));
@@ -643,7 +643,7 @@ function preserveImportedRows(parsed,oldRows){
         const byName=oldRows.filter(old=>canon(old.name)===canon(r.name));
         const existing=source.length===1?source[0]:byName.length===1&&parsed.filter(other=>canon(other.name)===canon(r.name)).length===1?byName[0]:null;
         const next=preserve&&oldLeaders.some(old=>canon(old.name)===canon(r.name))?{...r,board:'Commander'}:{...r};
-        return existing?{...next,owned:Math.min(r.count,owned(existing)),note:existing.note||'',...(Array.isArray(existing.functions)?{functions:sanitizeRoles(existing.functions)}:{}),...(existing.preferredArt?{preferredArt:existing.preferredArt}:{})}:next;
+        return existing?{...next,owned:Math.min(r.count,owned(existing)),note:existing.note||'',...(Array.isArray(existing.functions)?{functions:sanitizeRoles(existing.functions)}:{}),...(existing.preferredArt?{preferredArt:existing.preferredArt}:{}),...Object.fromEntries(['syncId','oracleId','printingId','printingRef','artPrintingId'].filter(key=>existing[key]!==undefined).map(key=>[key,existing[key]]))}:next;
     });
 }
 async function jsonRequest(args){ const r=await S.requestUrl({...args,throw:false});if(r.status && (r.status<200||r.status>=300)){const e=Error('HTTP '+r.status);e.status=r.status;throw e;}return r.json ?? JSON.parse(r.text); }
@@ -937,8 +937,8 @@ class MiauDecksView extends obsidian_1.ItemView {
     getViewType() { return VIEW_TYPE; }
     getDisplayText() { return 'Miau Decks'; }
 // @obsidian end
-    async onOpen() { this.tokenClosed=false;this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
-    async onClose() { this.tokenClosed=true;this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.bulkRemovalModal?.close();this.bulkSelection=null;this.tokenModal?.close();this.contentEl.empty(); }
+    async onOpen() { this.plugin.editorViews?.add(this);this.tokenClosed=false;this.deck=this.plugin.getActiveDeck()?.cards || []; this.render(); await this.enrichCurrent(); }
+    async onClose() { this.plugin.editorViews?.delete(this);this.tokenClosed=true;this.selectionEpoch++; this.closeArtPicker(); this.looseSearchModal?.close(); this.bulkRemovalModal?.close();this.bulkSelection=null;this.tokenModal?.close();this.contentEl.empty(); }
     render({preserveScroll=true}={}) {
         if(this.artPicker&&!this.artPicker.selectionCurrent())this.closeArtPicker();
         if(this.tokenModal&&(this.tokenModal.tokenDeck!==this.deck||!this.tokensForDeck().tokens.some(t=>t.id===this.tokenModal.tokenId)))this.tokenModal.close();
@@ -1249,7 +1249,15 @@ class MiauDecksView extends obsidian_1.ItemView {
         const deck = this.plugin.getActiveDeck();
         if (!deck || this.plugin.decks.length <= 1)
             return;
-        const confirmed = window.confirm(`Excluir o deck “${deck.name}”?`);
+        // A linked deletion may happen immediately after restart, before
+        // opening settings constructs the controller. Warn from the durable
+        // scope, rather than assuming the deck is private at that point.
+        const syncState = this.plugin.syncState;
+        const entry = syncState?.scopes?.[syncState.selected]?.entries?.[deck.syncId];
+        const linked = entry && !entry.paused && !entry.detached && !entry.deleted;
+        const confirmed = window.confirm(linked
+            ? `Excluir o deck “${deck.name}” neste dispositivo e na próxima sincronização?`
+            : `Excluir o deck “${deck.name}”?`);
         if (!confirmed)
             return;
         const index = this.plugin.decks.findIndex(d => d.id === deck.id);
@@ -2400,6 +2408,7 @@ class MiauDecksSettingTab extends obsidian_1.PluginSettingTab {
         config('reef','Chave ReefAPI (LigaMagic)','Necessária para cotar LigaMagic; cada consulta usa quatro créditos.');
         root.createEl('a',{text:'Gerenciar chave ReefAPI',href:'https://reefapi.com/docs',attr:{target:'_blank',rel:'noopener noreferrer'}});
         new S.Setting(root).setName('Abrir em nova janela por padrão').setDesc('No desktop, abrir Miau Decks separado da janela principal.').addToggle(t=>t.setValue(this.plugin.settings.openInNewWindow).onChange(async v=>{this.plugin.settings.openInNewWindow=v;await this.plugin.saveSettings();}));
+        MiauAccount.settings(root, () => MiauAccount.obsidianStorage(this.app.secretStorage), 'obsidian', this.plugin);
         new obsidian_1.Setting(root).setName('Cartas parecidas').addSlider(s => s.setLimits(3, 12, 1).setValue(this.plugin.settings.maxSimilar).setDynamicTooltip().onChange(async (v) => { this.plugin.settings.maxSimilar = v; await this.plugin.saveSettings(); }));
     }
 }
@@ -2412,6 +2421,7 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         this.sessionSecrets={};this.secretEpoch=0;this.priceQuotes=Object.create(null);this.pendingPrices=new Map();this.saveQueue=Promise.resolve();this.scryQueue=Promise.resolve();this.scryLast=0;this.scryBlockedUntil=0;
         this.decks = [];
         this.activeDeckId = null;
+        this.editorViews = new Set();
     }
     getSecret(provider){const ref=this.settings[provider+'Secret'];return (ref&&this.app.secretStorage?.getSecret(ref))||this.sessionSecrets[provider]||'';}
     scry(args){const run=async()=>{if(Date.now()<this.scryBlockedUntil){const e=Error('Limite temporário');e.status=429;throw e;}const wait=Math.max(0,120-(Date.now()-this.scryLast));if(wait)await new Promise(r=>setTimeout(r,wait));this.scryLast=Date.now();try{return await requestScry(args);}catch(e){if(e.status===429||e.status===403)this.scryBlockedUntil=Date.now()+60000;throw e;}};const task=this.scryQueue.then(run);this.scryQueue=task.catch(()=>{});return task;}
@@ -2472,11 +2482,200 @@ class MiauDecksPlugin extends obsidian_1.Plugin {
         }
         if (!this.decks.length)
             this.decks = [{ id: makeId(), name: 'Meu deck', cards: [] }];
+        if (raw.editorSync !== undefined) {
+            if (raw.editorSync?.schema !== 2 || !raw.editorSync.scopes) throw Error('Diário de decks inválido');
+            this.syncState = raw.editorSync;
+            this.syncSavedDecks = JSON.parse(JSON.stringify(this.decks));
+        }
         this.activeDeckId = (_e = raw.activeDeckId) !== null && _e !== void 0 ? _e : this.decks[0].id;
         if (!this.decks.some(d => d.id === this.activeDeckId))
             this.activeDeckId = this.decks[0].id;
     }
-    async persistDecks(activeId = this.activeDeckId) { this.activeDeckId=activeId??this.activeDeckId;const job=this.saveQueue.then(()=>this.saveData({settings:this.settings,decks:this.decks,activeDeckId:this.activeDeckId,priceQuotes:this.priceQuotes,exchange:{quote:this.exchangeQuote,attemptedDay:this.exchangeAttemptDay}}));this.saveQueue=job.catch(()=>{});await job; }
+    editorData() {
+        return { settings:this.settings, decks:this.decks, activeDeckId:this.activeDeckId, priceQuotes:this.priceQuotes,
+            exchange:{quote:this.exchangeQuote,attemptedDay:this.exchangeAttemptDay} };
+    }
+    queueEditorWrite(work) {
+        const job = this.saveQueue.then(work);
+        this.saveQueue = job.catch(() => {});
+        return job;
+    }
+    async writeEditor(data, state) {
+        if (this.syncWriteFailed) throw Error('Recarregue o armazenamento local');
+        if (!state) {
+            if (!this.syncController) return this.saveData(data);
+            const snapshot = JSON.parse(JSON.stringify(data));
+            await this.saveData(snapshot);
+            this.syncSavedDecks = snapshot.decks;
+            return;
+        }
+        const snapshot = JSON.parse(JSON.stringify({ ...data, editorSync: state }));
+        try {
+            await this.saveSyncData(snapshot);
+        } catch (error) {
+            this.syncWriteFailed = true;
+            throw error;
+        }
+        this.syncState = state;
+        this.syncSavedDecks = snapshot.decks;
+    }
+    localSyncOwner() {
+// @obsidian begin
+        return MiauAccount.localOwner(MiauAccount.obsidianStorage(this.app.secretStorage));
+// @obsidian end
+// @chromium begin
+        return MiauAccount.localOwner(MiauAccount.chromiumStorage(chrome.storage.session));
+// @chromium end
+    }
+    async persistDecks(activeId = this.activeDeckId) {
+        this.activeDeckId = activeId ?? this.activeDeckId;
+        return this.queueEditorWrite(async () => {
+            const state = this.syncState && structuredClone(this.syncState);
+            if (state) {
+                // The persistent journal is active even before the settings
+                // panel constructs a controller. No network access is needed.
+                // Without matching durable local session ownership, freeze
+                // old scopes; edits remain private and require consent again.
+                if (state.selected != null) {
+                    const owner = await this.localSyncOwner();
+                    if (!owner || owner !== DeckEditorSync.selectedOwner(state)) state.selected = null;
+                }
+                DeckEditorSync.capture(state, this.decks, this.syncSavedDecks);
+            }
+            return this.writeEditor(this.editorData(), state);
+        });
+    }
+    syncChange(change) {
+        return this.queueEditorWrite(async () => {
+            if (this.replacing || this.syncWriteFailed ||
+                JSON.stringify(this.decks) !== JSON.stringify(this.syncSavedDecks)) {
+                throw Object.assign(new Error('editor_changed'), { code: 'editor_changed' });
+            }
+            const state = structuredClone(this.syncState ?? DeckEditorSync.empty());
+            const before = this.syncSavedDecks;
+            const decks = structuredClone(before);
+            change(state, decks);
+            // Apply changes synchronously. Later edits see these objects and
+            // enter the same save queue, including while storage is pending.
+            const changed = JSON.stringify(decks) !== JSON.stringify(before);
+            if (changed) this.applySyncDecks(decks);
+            try {
+                await this.writeEditor({ ...this.editorData(), decks }, state);
+            } catch (error) {
+                if (changed && JSON.stringify(this.decks) === JSON.stringify(decks)) this.applySyncDecks(before);
+                throw error;
+            }
+            // The view subscribes only while open. Changes to identity alone
+            // leave selection and scroll intact.
+            if (changed && snapshotRows(before) !== snapshotRows(decks)) {
+                for (const view of this.editorViews) {
+                    view.deck = this.getActiveDeck()?.cards ?? [];
+                    if (view.selectedRow && !view.deck.includes(view.selectedRow)) view.resetSelection();
+                    view.render();
+                }
+            }
+        });
+    }
+    applySyncDecks(decks) {
+        const liveById = new Map(this.decks.map(deck => [deck.id, deck]));
+        this.decks = decks.map(next => {
+            const live = liveById.get(next.id);
+            if (!live) return structuredClone(next);
+            if (JSON.stringify(live) === JSON.stringify(next)) return live;
+            if (snapshotRows(live.cards) === snapshotRows(next.cards)) {
+                // Assign identities without invalidating existing row refs.
+                live.cards.forEach((row, index) => {
+                    const id = next.cards[index].syncId;
+                    if (id === undefined) delete row.syncId;
+                    else row.syncId = id;
+                });
+            } else live.cards.splice(0, live.cards.length, ...structuredClone(next.cards));
+            live.name = next.name;
+            if (next.syncId === undefined) delete live.syncId;
+            else live.syncId = next.syncId;
+            return live;
+        });
+    }
+    enableDeckSync(account, rpc) {
+        if (this.syncController) return this.syncController;
+        this.syncSavedDecks ??= JSON.parse(JSON.stringify(this.decks));
+        this.syncController = DeckEditorSync.create({ editor: this, account, rpc,
+            project: deck => this.projectSyncDeck(deck),
+            materialize: deck => this.materializeSyncDeck(deck) });
+        return this.syncController;
+    }
+    async syncCatalog(name, printingId, ref) {
+        const url = printingId ? API + '/cards/' + encodeURIComponent(printingId) :
+            API + '/cards/' + [ref.set, ref.number, ref.lang].map(encodeURIComponent).join('/');
+        let card;
+        try { card = await this.scry({url}); }
+        catch (failure) {
+            if (!failure.status || failure.status === 429 || failure.status >= 500) {
+                throw Object.assign(new Error('offline'), { code: 'offline' });
+            }
+        }
+        if (!confirmedPrintSearch(card) || (printingId && card.id !== printingId) ||
+            (ref && (card.set !== ref.set || card.collector_number !== ref.number || card.lang !== ref.lang)) ||
+            !cardAliases(card).includes(canon(name))) {
+            throw Object.assign(new Error('unverified_catalog'), { code: 'unverified_catalog' });
+        }
+        return card;
+    }
+    async syncProof(row) {
+        const { printingId = null, printingRef = null, oracleId = null } = row;
+        const artPrintingId = row.preferredArt?.printingId ?? row.artPrintingId ?? null;
+        if (!printingId && !printingRef && !oracleId && !artPrintingId) return null;
+        const original = printingId || printingRef ? await this.syncCatalog(row.name, printingId, printingRef) : null;
+        const art = artPrintingId ? await this.syncCatalog(row.name, artPrintingId) : null;
+        const oracle = original?.oracle_id ?? art?.oracle_id;
+        if (!oracle || (art && art.oracle_id !== oracle) || (oracleId && oracleId !== oracle) ||
+            (row.preferredArt && row.preferredArt.oracleId !== oracle)) {
+            throw Object.assign(new Error('unverified_catalog'), { code: 'unverified_catalog' });
+        }
+        return { proof: { oracleId: oracle, printingId, artPrintingId, printingRef }, art };
+    }
+    async projectSyncDeck(deck) {
+        const proofs = new Map();
+        for (const row of deck.cards) proofs.set(row, (await this.syncProof(row))?.proof);
+        return DeckSyncV2.projectLocal(deck, row => proofs.get(row));
+    }
+    async materializeSyncDeck(deck) {
+        const local = { id: makeId(), syncId: deck.id, name: deck.name, cards: [] };
+        const rows = new Set();
+        for (const row of deck.rows) {
+            const { id, functions, artPrintingId, ...values } = row;
+            const card = { ...values, syncId: id };
+            for (const key of ['oracleId', 'printingId', 'printingRef']) if (card[key] === null) delete card[key];
+            if (functions !== null) card.functions = functions;
+            const proof = await this.syncProof({ ...card, artPrintingId });
+            if (artPrintingId) {
+                card.preferredArt = artPreference(proof.art, row.oracleId);
+                if (!card.preferredArt) throw Object.assign(new Error('unverified_art'), { code: 'unverified_art' });
+            }
+            if (rows.has(rowKey(card))) throw Object.assign(new Error('unrepresentable_deck'), { code: 'unrepresentable_deck' });
+            rows.add(rowKey(card));
+            local.cards.push(card);
+            if (proof && JSON.stringify(Object.values(proof.proof)) !==
+                JSON.stringify([row.oracleId, row.printingId, artPrintingId, row.printingRef])) {
+                throw Object.assign(new Error('unverified_catalog'), { code: 'unverified_catalog' });
+            }
+        }
+        return local;
+    }
+// @obsidian begin
+    async saveSyncData(data) {
+        const adapter = this.app.vault.adapter;
+        const directory = this.manifest.dir ?? this.app.vault.configDir + '/plugins/' + this.manifest.id;
+        const path = directory + '/data.json';
+        const temporary = path + '.sync-' + crypto.randomUUID();
+        try {
+            await adapter.write(temporary, JSON.stringify(data));
+            await adapter.rename(temporary, path);
+        } finally {
+            try { if (await adapter.exists(temporary)) await adapter.remove(temporary); } catch { /* original write result prevails */ }
+        }
+    }
+// @obsidian end
     async setActiveDeck(id) { if (this.decks.some(d => d.id === id)) {
         this.activeDeckId = id;
         await this.persistDecks(id);

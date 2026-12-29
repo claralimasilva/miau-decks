@@ -4,14 +4,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { deckSource } = require('../scripts/source.cjs');
+const { bundledSource } = require('../scripts/source.cjs');
 const root = path.resolve(__dirname, '..');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'miau-build-test-'));
 const entries = [['main.js', 'plugin.js'], ['styles.css', 'plugin-style.css']];
 const names = entries.map(([output]) => output);
 const sourceBytes = (dir, output, sourceName) => {
-  const source = fs.readFileSync(path.join(dir, 'src', sourceName));
-  return output === 'main.js' ? Buffer.from(deckSource(source.toString('utf8'), true)) : source;
+  const read = name => fs.readFileSync(path.join(dir, 'src', name));
+  return output === 'main.js' ? Buffer.from(bundledSource(read, true)) : read(sourceName);
 };
 
 // Simulate a conservative clean verifier that strips generated basenames
@@ -32,6 +32,9 @@ try {
   for (const [output, sourceName] of entries) {
     fs.copyFileSync(path.join(root, 'src', sourceName), path.join(work, 'src', sourceName));
     fs.copyFileSync(path.join(root, output), path.join(work, output));
+  }
+  for (const name of ['deck-sync.js', 'deck-sync-v2.js', 'deck-editor-sync.js', 'miau-account.js']) {
+    fs.copyFileSync(path.join(root, 'src', name), path.join(work, 'src', name));
   }
   cleanGenerated(work);
   for (const [output, sourceName] of entries) {

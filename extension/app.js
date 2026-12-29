@@ -59,6 +59,19 @@ function portableData({ settings, decks, activeDeckId, priceQuotes, exchange }) 
   };
 }
 
+const BACKUP_PRINTING_FORMAT = 'miau-decks-backup-printings-v2';
+function portableBackupData(data) {
+  const value = portableData(data);
+  let extended = false;
+  const decks = value.decks.map(({ syncId, cards, ...deck }) => ({
+    ...deck, cards: cards.map(({ syncId, ...row }) => {
+      if (['oracleId', 'printingId', 'printingRef'].some(key => row[key] !== undefined)) extended = true;
+      return row;
+    }),
+  }));
+  return { ...value, decks, ...(extended ? { format: BACKUP_PRINTING_FORMAT } : {}) };
+}
+
 const isRecord = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && !!value.trim();
 
@@ -85,7 +98,12 @@ function validRow(row) {
     && (row.note === undefined || typeof row.note === 'string')
     && (row.owned === undefined || (Number.isSafeInteger(row.owned) && row.owned >= 0))
     && (row.functions === undefined || (Array.isArray(row.functions) && row.functions.every(role => ROLE_KEYS.has(role))))
-    && (row.preferredArt === undefined || validPreferredArt(row.preferredArt));
+    && (row.preferredArt === undefined || validPreferredArt(row.preferredArt))
+    && (row.oracleId === undefined || uuid(row.oracleId))
+    && (row.printingId === undefined || uuid(row.printingId))
+    && (row.printingRef === undefined || (hasOnlyFields(row.printingRef, new Set(['set','number','lang'])) &&
+      /^[a-z0-9]{2,8}$/.test(row.printingRef.set) && /^[a-z]{2,8}$/.test(row.printingRef.lang) &&
+      typeof row.printingRef.number === 'string' && /^[^\\/?#%\x00-\x1f]{1,32}$/.test(row.printingRef.number)));
 }
 
 function readBackup(text, { decksOnly = false } = {}) {
@@ -93,7 +111,9 @@ function readBackup(text, { decksOnly = false } = {}) {
     throw Error('Backup acima de 8 MiB');
   }
   const data = JSON.parse(text);
-  if (!isRecord(data)) throw Error('Formato de backup inválido');
+  if (!isRecord(data) || (data.format !== undefined && data.format !== BACKUP_PRINTING_FORMAT)) {
+    throw Error('Formato de backup inválido ou incompatível');
+  }
   if (decksOnly && (!Array.isArray(data.decks) || Object.hasOwn(data, 'deck'))) {
     throw Error('Use um backup JSON com lista de decks.');
   }
@@ -110,8 +130,8 @@ function readBackup(text, { decksOnly = false } = {}) {
   }
   const normalized = decks.map(({ id, name, cards }) => ({
     id, name,
-    cards: cards.map(({ name, count, board, owned, note, functions, preferredArt }) => ({
-      name, count, board, owned, note, functions, preferredArt,
+    cards: cards.map(({ name, count, board, owned, note, functions, preferredArt, oracleId, printingId, printingRef }) => ({
+      name, count, board, owned, note, functions, preferredArt, oracleId, printingId, printingRef,
     })),
   }));
   // The additive path only reads the supported deck records; settings,
@@ -164,7 +184,9 @@ async function mergeBackupDecks(local, incoming) {
   const byId = new Map(decks.map(deck => [deck.id, deck]));
   const reservedIds = new Set(imported.decks.map(deck => deck.id));
   let added = 0, skipped = 0, conflicts = 0;
-  const equal = (a, b) => canonicalStorageValue(a) === canonicalStorageValue(b);
+  const withoutSyncIds = deck => ({ ...deck, syncId: undefined,
+    cards: deck.cards.map(row => ({ ...row, syncId: undefined })) });
+  const equal = (a, b) => canonicalStorageValue(withoutSyncIds(a)) === canonicalStorageValue(withoutSyncIds(b));
   for (const external of imported.decks) {
     const original = byId.get(external.id);
     let candidate = external;
@@ -194,13 +216,15 @@ async function mergeBackupDecks(local, incoming) {
 async function exportBackup(store) {
   await store.saveQueue;
   // Keep backups within the same byte budget as persisted compact JSON.
-  const file = new Blob([JSON.stringify(portableData({
+  const backup = portableBackupData({
     settings: store.settings,
     decks: store.decks,
     activeDeckId: store.activeDeckId,
     priceQuotes: store.priceQuotes,
     exchange: { quote: store.exchangeQuote, attemptedDay: store.exchangeAttemptDay },
-  }))], { type: 'application/json' });
+  });
+  if (backup.format) new Notice('Este backup inclui referências de impressão. Para restaurá-lo sem perda de dados, use uma versão do Miau Decks compatível com o formato de impressões v2.');
+  const file = new Blob([JSON.stringify(backup)], { type: 'application/json' });
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
@@ -257,6 +281,10 @@ async function importBackup(file, store, mode = 'replace') {
       lockedPage.setAttribute('aria-busy', 'true');
     }
     if (mode === 'replace') await store.saveQueue;
+    if (store.syncState) {
+      data.editorSync = structuredClone(store.syncState);
+      if (mode === 'replace') DeckEditorSync.replaceLibrary(data.editorSync);
+    }
     await store.replaceData(data);
     replacementCommitted = true;
     location.reload();
@@ -325,6 +353,7 @@ class BrowserSettings extends Modal {
       }catch(_){new Notice('Não foi possível confirmar os ajustes. Reabra a extensão para conferir as chaves antes de tentar novamente.');}
       finally{this.saving=false;}
     }));
+    MiauAccount.settings(root, () => MiauAccount.chromiumStorage(chrome.storage.session), 'chromium', this.store);
     root.createEl('h3',{text:'Backups e listas'});
     const controls=root.createDiv({cls:'browser-controls'});
     const exportButton=controls.createEl('button',{text:'Exportar backup',attr:{type:'button','aria-haspopup':'true'}});

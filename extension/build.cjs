@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 const fs = require('node:fs');
 const path = require('node:path');
-const { deckSource } = require('../scripts/source.cjs');
+const { bundledSource } = require('../scripts/source.cjs');
 const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
 const output = path.join(__dirname, 'dist');
 const manifest = JSON.parse(read('manifest.json'));
@@ -25,7 +25,7 @@ for (const size of [16, 32, 48, 128]) {
 }
 fs.copyFileSync(path.join(__dirname, '../src/plugin-style.css'), path.join(output, 'styles.css'));
 fs.copyFileSync(path.join(__dirname, '../LICENSE'), path.join(output, 'LICENSE'));
-const shared = deckSource(read('../src/plugin.js'), false);
+const shared = bundledSource(name => read('../src/' + name), false);
 fs.writeFileSync(path.join(output, 'app.js'), [
   '"use strict";\n// SPDX-License-Identifier: GPL-3.0-only',
   '// Código compartilhado do Miau Decks. Copyright Clara Cavalcante.',
